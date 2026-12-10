@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# 使用 Docker 容器一键打包 Windows x64 可安装 .exe (NSIS Installer)
+# 使用 Docker 容器一键打包 Windows x64 可安装 .exe (NSIS Installer) —— 默认全链路国内高速镜像源
 # 宿主机无需安装 Homebrew / Rust / LLVM / NSIS，只需安装并启动 Docker Desktop（或 OrbStack）
 # 用法：
 #   bash scripts/build-windows-docker.sh
+#   USE_MIRROR=false bash scripts/build-windows-docker.sh   # 如在海外环境可关闭国内源
 
 set -eo pipefail
 
@@ -41,9 +42,10 @@ if [ -n "${DOCKER_PLATFORM:-}" ]; then
   PLATFORM_ARGS="--platform=${DOCKER_PLATFORM}"
 fi
 
-USE_MIRROR_VAL="${USE_MIRROR:-auto}"
+# 默认启用全链路中国镜像源（Debian APT 阿里云/中科大/清华 + npmmirror + rsproxy + 阿里云/清华 PyPI + goproxy.cn）
+USE_MIRROR_VAL="${USE_MIRROR:-true}"
 
-# 若宿主机终端配置了本地代理 (127.0.0.1 / localhost)，转换为容器可访问的 host.docker.internal 备用
+# 若宿主机终端配置了本地代理 (127.0.0.1 / localhost)，转换为容器可访问的 host.docker.internal 供海外地址（如 GitHub）备用
 RAW_HOST_PROXY="${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}"
 DOCKER_HOST_PROXY=""
 if [ -n "${RAW_HOST_PROXY}" ]; then
@@ -61,8 +63,11 @@ docker run --rm \
   -w /workspace \
   node:20-trixie-slim \
   bash -ec '
-    if [ ! -x "./node_modules/.bin/tauri" ] || [ ! -x "./node_modules/.bin/vite" ]; then
+    if [ "${USE_MIRROR}" != "false" ] && [ "${USE_MIRROR}" != "0" ]; then
       npm config set registry https://registry.npmmirror.com
+    fi
+    if [ ! -x "./node_modules/.bin/tauri" ] || [ ! -x "./node_modules/.bin/vite" ]; then
+      echo "    正在通过国内镜像 (registry.npmmirror.com) 安装前端依赖..."
       npm install --legacy-peer-deps --no-audit --no-fund
     else
       echo "    已命中 node_modules 缓存卷，跳过 npm install。"
@@ -87,6 +92,7 @@ docker run --rm \
   -e "XWIN_ARCH=x86_64" \
   -e "_CL_=-Wno-error" \
   -v "${REPO_ROOT}:/workspace" \
+  -v "ag_win_apt_cache:/var/cache/apt/archives" \
   -v "ag_win_node_modules:/workspace/node_modules" \
   -v "ag_win_cargo_registry:/usr/local/cargo/registry" \
   -v "ag_win_cargo_git:/usr/local/cargo/git" \
@@ -96,28 +102,60 @@ docker run --rm \
   -w /workspace \
   rust:1-trixie \
   bash -ec '
-    # 若宿主机传入了可用代理则挂载（同时对国内镜像域名走直连）
+    # 若宿主机传入了可用代理则仅用于海外域名，所有国内镜像域名强制走本机直连
     if [ -n "${CANDIDATE_PROXY:-}" ]; then
       export HTTP_PROXY="${CANDIDATE_PROXY}"
       export HTTPS_PROXY="${CANDIDATE_PROXY}"
       export http_proxy="${CANDIDATE_PROXY}"
       export https_proxy="${CANDIDATE_PROXY}"
-      export NO_PROXY="localhost,127.0.0.1,rsproxy.cn,npmmirror.com,pypi.tuna.tsinghua.edu.cn,mirrors.ustc.edu.cn,mirrors.aliyun.com"
+      export NO_PROXY="localhost,127.0.0.1,rsproxy.cn,npmmirror.com,aliyun.com,mirrors.aliyun.com,ustc.edu.cn,mirrors.ustc.edu.cn,tsinghua.edu.cn,pypi.tuna.tsinghua.edu.cn,mirrors.tuna.tsinghua.edu.cn,goproxy.cn"
       export no_proxy="${NO_PROXY}"
     fi
 
-    echo "==> [1/4] 检测真实 crates.io 下载连通性（避免 Fake-IP 假阳性导致卡死）..."
-    NEED_MIRROR="false"
-    if [ "${USE_MIRROR}" = "true" ] || [ "${USE_MIRROR}" = "1" ]; then
-      NEED_MIRROR="true"
-    elif [ "${USE_MIRROR}" != "false" ] && [ "${USE_MIRROR}" != "0" ]; then
-      if ! curl -fsSL --connect-timeout 4 --max-time 6 "https://static.crates.io/crates/itoa/itoa-1.0.11.crate" -o /dev/null 2>/dev/null; then
-        echo "    检测到直连 static.crates.io 较慢或受限，自动启用国内高速镜像 (rsproxy.cn + 清华 PyPI)..."
-        NEED_MIRROR="true"
-      fi
+    # 保留 /var/cache/apt/archives 缓存卷中的 .deb 包，避免重复下载大体积组件 (如 libllvm19)
+    rm -f /etc/apt/apt.conf.d/docker-clean
+    cat > /etc/apt/apt.conf.d/99-mirror-retries <<EOF
+Acquire::Retries "5";
+Acquire::http::Timeout "25";
+Acquire::https::Timeout "25";
+Acquire::ForceIPv4 "true";
+EOF
+
+    NEED_MIRROR="true"
+    if [ "${USE_MIRROR}" = "false" ] || [ "${USE_MIRROR}" = "0" ]; then
+      NEED_MIRROR="false"
     fi
 
+    apply_debian_mirror() {
+      local mirror_host="$1"
+      echo "    切换 Debian Trixie APT 软件源为: https://${mirror_host}/debian ..."
+      if [ -f /etc/apt/sources.list.d/debian.sources ]; then
+        cat > /etc/apt/sources.list.d/debian.sources <<EOF
+Types: deb
+URIs: https://${mirror_host}/debian
+Suites: trixie trixie-updates
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: https://${mirror_host}/debian-security
+Suites: trixie-security
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+EOF
+      fi
+      if [ -f /etc/apt/sources.list ]; then
+        sed -i \
+          -e "s|http://deb.debian.org/debian|https://${mirror_host}/debian|g" \
+          -e "s|https://deb.debian.org/debian|https://${mirror_host}/debian|g" \
+          -e "s|http://security.debian.org/debian-security|https://${mirror_host}/debian-security|g" \
+          -e "s|https://security.debian.org/debian-security|https://${mirror_host}/debian-security|g" \
+          /etc/apt/sources.list
+      fi
+    }
+
     if [ "${NEED_MIRROR}" = "true" ]; then
+      echo "==> [1/4] 启用全链路中国高速镜像源 (阿里云/中科大 APT + rsproxy.cn + 国内 PyPI + goproxy.cn)..."
       mkdir -p /root/.cargo
       cat > /root/.cargo/config.toml <<EOF
 [source.crates-io]
@@ -137,16 +175,35 @@ git-fetch-with-cli = true
 retry = 5
 
 [http]
- multiplexing = false
+multiplexing = false
 low-speed-limit = 1
 timeout = 180
 EOF
       export RUSTUP_DIST_SERVER="https://rsproxy.cn"
       export RUSTUP_UPDATE_ROOT="https://rsproxy.cn/rustup"
+      export GOPROXY="https://goproxy.cn,direct"
+
+      # 优先使用阿里云 BGP 镜像，若网络异常自动依次回退中科大、清华源
+      APT_UPDATED=0
+      for mhost in "mirrors.aliyun.com" "mirrors.ustc.edu.cn" "mirrors.tuna.tsinghua.edu.cn"; do
+        apply_debian_mirror "${mhost}"
+        if apt-get update; then
+          APT_UPDATED=1
+          break
+        fi
+        echo "    警告: ${mhost} 索引更新失败，尝试下一个国内镜像源..."
+      done
+      if [ "${APT_UPDATED}" -eq 0 ]; then
+        echo "错误: 所有国内 Debian 镜像源均无法连接，请检查 Docker 网络设置。" >&2
+        exit 1
+      fi
+    else
+      echo "==> [1/4] 使用默认官方源执行 apt-get update..."
+      apt-get update
     fi
 
     echo "==> [2/4] 安装交叉编译系统组件 (Clang/LLD/LLVM, CMake, Ninja, NASM, Go, pip3, NSIS 3.11)..."
-    apt-get update && apt-get install -y --no-install-recommends \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       ca-certificates curl wget git unzip 7zip pkg-config build-essential \
       python3 python3-pip perl cmake ninja-build nasm golang-go clang lld llvm libclang-dev nodejs nsis
 
@@ -164,18 +221,30 @@ EOF
     if [ -x /cache/target-win/bin/cargo-xwin ]; then
       ln -sf /cache/target-win/bin/cargo-xwin /usr/local/bin/cargo-xwin
     else
-      # 直接通过 pip3 安装官方预编译二进制 wheel（仅需 2 秒，无需从源码编译 200+ 个 crate）
-      PIP_INDEX_ARGS=""
+      INSTALLED_XWIN=0
       if [ "${NEED_MIRROR}" = "true" ]; then
-        PIP_INDEX_ARGS="-i https://pypi.tuna.tsinghua.edu.cn/simple"
+        for pypi_url in \
+          "https://mirrors.aliyun.com/pypi/simple/" \
+          "https://pypi.tuna.tsinghua.edu.cn/simple"
+        do
+          echo "    正在通过国内 PyPI 镜像 (${pypi_url}) 安装预编译 cargo-xwin..."
+          if pip3 install --break-system-packages --no-cache-dir -i "${pypi_url}" cargo-xwin; then
+            INSTALLED_XWIN=1
+            break
+          fi
+        done
+      else
+        if pip3 install --break-system-packages --no-cache-dir cargo-xwin; then
+          INSTALLED_XWIN=1
+        fi
       fi
-      if pip3 install --break-system-packages --no-cache-dir ${PIP_INDEX_ARGS} cargo-xwin; then
-        mkdir -p /cache/target-win/bin
+
+      mkdir -p /cache/target-win/bin
+      if [ "${INSTALLED_XWIN}" -eq 1 ]; then
         XWIN_BIN="$(command -v cargo-xwin)"
         cp -f "${XWIN_BIN}" /cache/target-win/bin/cargo-xwin
       else
         cargo install --locked cargo-xwin
-        mkdir -p /cache/target-win/bin
         cp -f /usr/local/cargo/bin/cargo-xwin /cache/target-win/bin/cargo-xwin
       fi
     fi
