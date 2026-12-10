@@ -3,10 +3,13 @@ node_modules/
 .git/
 src-tauri/target/
 src-tauri/bin/
+dist-windows/
+dist-artifacts/
 *.deb
 *.app
 *.dmg
 *.zip
+*.xlsx
 .vscode/
 .idea/
 .DS_Store

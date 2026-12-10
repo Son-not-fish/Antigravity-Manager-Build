@@ -32,7 +32,7 @@ src-tauri/gen/
 src-tauri/.env
 dist-windows/
 dist-artifacts/
-supplier_accounts*.xlsx
+*.xlsx
 
 # Environment
 .env

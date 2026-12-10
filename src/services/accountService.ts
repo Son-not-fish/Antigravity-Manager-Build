@@ -16,6 +16,7 @@ import {
     SupplierUploadResult,
     SupplierCheckResult,
     SupplierSingleUsageResult,
+    SupplierConnectionTestResult,
     CheckAntigravityAccessRequest,
     AntigravityAccessCheckResult,
 } from '../types/account';
@@ -362,6 +363,10 @@ export async function getSupplierConfig(): Promise<SupplierConfig> {
 
 export async function saveSupplierConfig(patch: SupplierConfigPatch): Promise<SupplierConfig> {
     return await invoke<SupplierConfig>('save_supplier_config', { request: patch });
+}
+
+export async function testSupplierConnection(patch: SupplierConfigPatch = {}): Promise<SupplierConnectionTestResult> {
+    return await invoke<SupplierConnectionTestResult>('test_supplier_connection', { request: patch });
 }
 
 export async function batchUploadSupplierAccounts(payload: BatchUploadSupplierRequest = {}): Promise<SupplierUploadResult> {

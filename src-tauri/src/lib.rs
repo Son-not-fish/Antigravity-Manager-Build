@@ -1156,6 +1156,7 @@ pub fn run() {
             commands::query_transit_info,
             commands::get_supplier_config,
             commands::save_supplier_config,
+            commands::test_supplier_connection,
             commands::batch_upload_supplier_accounts,
             commands::check_supplier_accounts,
             commands::query_supplier_account_usage,

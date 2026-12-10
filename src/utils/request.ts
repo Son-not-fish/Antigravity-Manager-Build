@@ -11,6 +11,7 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
   'batch_import_accounts': { url: '/api/accounts/batch-import', method: 'POST' },
   'get_supplier_config': { url: '/api/supplier/config', method: 'GET' },
   'save_supplier_config': { url: '/api/supplier/config', method: 'POST' },
+  'test_supplier_connection': { url: '/api/supplier/test', method: 'POST' },
   'batch_upload_supplier_accounts': { url: '/api/accounts/supplier/upload', method: 'POST' },
   'check_supplier_accounts': { url: '/api/accounts/supplier/check', method: 'POST' },
   'query_supplier_account_usage': { url: '/api/accounts/supplier/usage', method: 'POST' },

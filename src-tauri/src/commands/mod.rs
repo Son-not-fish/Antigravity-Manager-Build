@@ -2018,6 +2018,13 @@ pub async fn save_supplier_config(
 }
 
 #[tauri::command]
+pub async fn test_supplier_connection(
+    request: crate::modules::supplier::SupplierConfigPatch,
+) -> Result<crate::modules::supplier::SupplierConnectionTestResult, String> {
+    crate::modules::supplier::test_supplier_connection_logic(request).await
+}
+
+#[tauri::command]
 pub async fn batch_upload_supplier_accounts(
     app: tauri::AppHandle,
     request: crate::modules::supplier::BatchUploadSupplierRequest,

@@ -279,7 +279,7 @@ impl Default for CircuitBreakerConfig {
     }
 }
 
-pub const DEFAULT_SUPPLIER_BASE_URL: &str = "https://g01web.agentdata.vip/api/supplier";
+pub const DEFAULT_SUPPLIER_BASE_URL: &str = "https://gm.agentdata.vip/api/supplier";
 
 fn default_supplier_base_url() -> String {
     DEFAULT_SUPPLIER_BASE_URL.to_string()

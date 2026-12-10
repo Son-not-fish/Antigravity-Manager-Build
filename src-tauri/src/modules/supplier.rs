@@ -177,6 +177,15 @@ pub struct SupplierSingleUsageResult {
     pub raw: serde_json::Value,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SupplierConnectionTestResult {
+    pub ok: bool,
+    pub base_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_total: Option<usize>,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 struct RemoteSupplierUsage {
     #[serde(default)]
@@ -289,7 +298,14 @@ pub fn get_effective_supplier_config() -> Result<SupplierConfig, String> {
     let app_cfg = config::load_app_config()?;
     let mut supplier = app_cfg.supplier;
 
-    if supplier.base_url.trim().is_empty() {
+    if supplier.base_url.trim().is_empty()
+        || (supplier.api_key.trim().is_empty()
+            && supplier
+                .base_url
+                .trim()
+                .trim_end_matches('/')
+                .eq_ignore_ascii_case("https://g01web.agentdata.vip/api/supplier"))
+    {
         supplier.base_url = DEFAULT_SUPPLIER_BASE_URL.to_string();
     }
     if let Ok(env_url) =
@@ -341,6 +357,60 @@ pub async fn save_supplier_config(patch: SupplierConfigPatch) -> Result<Supplier
     })?;
 
     Ok(updated.supplier)
+}
+
+/// 测试台子接口地址与令牌连通性
+pub async fn test_supplier_connection_logic(
+    patch: SupplierConfigPatch,
+) -> Result<SupplierConnectionTestResult, String> {
+    let (base_url, api_key, _) = resolve_runtime_credentials(
+        patch.base_url.as_deref(),
+        patch.api_key.as_deref(),
+        patch.on_conflict.as_deref(),
+    )?;
+    let client = build_supplier_http_client(&base_url, 15)?;
+    let test_url = format!("{}/accounts?page=1&page_size=5&limit=5", base_url);
+
+    let resp = apply_supplier_auth(client.get(&test_url), &api_key)
+        .send()
+        .await
+        .map_err(|e| format!("连接台子接口失败 ({}): {}", base_url, e))?;
+
+    let status = resp.status();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("读取台子响应失败: {}", e))?;
+
+    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        return Err(format!(
+            "台子令牌鉴权失败 ({})，请检查 Token 是否正确",
+            extract_error_message(status, &text)
+        ));
+    }
+    if !status.is_success() {
+        return Err(format!(
+            "台子接口返回错误 ({})",
+            extract_error_message(status, &text)
+        ));
+    }
+
+    let remote_total = serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|v| parse_remote_accounts_page(&v).ok())
+        .and_then(|(items, total)| total.or(Some(items.len())));
+
+    let message = match remote_total {
+        Some(n) => format!("连接与鉴权成功！当前台子在线账号共 {} 个", n),
+        None => "连接与鉴权成功！".to_string(),
+    };
+
+    Ok(SupplierConnectionTestResult {
+        ok: true,
+        base_url,
+        remote_total,
+        message,
+    })
 }
 
 fn resolve_runtime_credentials(

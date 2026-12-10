@@ -12,6 +12,7 @@ import { cn } from '../utils/cn';
 import QuotaProtection from '../components/settings/QuotaProtection';
 import SmartWarmup from '../components/settings/SmartWarmup';
 import ClassicAutoSwitch from '../components/settings/ClassicAutoSwitch';
+import SupplierConfigCard from '../components/settings/SupplierConfigCard';
 import { useDebugConsole } from '../stores/useDebugConsole';
 
 import { useTranslation } from 'react-i18next';
@@ -1417,6 +1418,9 @@ function Settings() {
                                     </div>
                                 )}
                             </div>
+
+                            {/* 台子（供号平台）接口地址与令牌配置 */}
+                            <SupplierConfigCard />
                         </div>
                     )}
 

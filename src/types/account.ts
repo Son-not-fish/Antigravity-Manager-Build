@@ -498,3 +498,12 @@ export interface AntigravityAccessCheckResult {
     unknown_count: number;
     items: AntigravityAccessItemResult[];
 }
+
+export const DEFAULT_SUPPLIER_BASE_URL = 'https://gm.agentdata.vip/api/supplier';
+
+export interface SupplierConnectionTestResult {
+    ok: boolean;
+    base_url: string;
+    remote_total?: number;
+    message: string;
+}

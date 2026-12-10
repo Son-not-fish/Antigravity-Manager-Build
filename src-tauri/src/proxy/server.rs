@@ -1036,6 +1036,7 @@ impl AxumServer {
                 "/supplier/config",
                 get(admin_get_supplier_config).post(admin_save_supplier_config),
             )
+            .route("/supplier/test", post(admin_test_supplier_connection))
             .route(
                 "/accounts/supplier/upload",
                 post(admin_batch_upload_supplier_accounts),
@@ -4101,6 +4102,18 @@ async fn admin_save_supplier_config(
             Json(ErrorResponse { error: e }),
         ))?;
     Ok((StatusCode::OK, Json(cfg)))
+}
+
+async fn admin_test_supplier_connection(
+    Json(payload): Json<crate::modules::supplier::SupplierConfigPatch>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let res = crate::modules::supplier::test_supplier_connection_logic(payload)
+        .await
+        .map_err(|e| (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse { error: e }),
+        ))?;
+    Ok((StatusCode::OK, Json(res)))
 }
 
 async fn admin_batch_upload_supplier_accounts(

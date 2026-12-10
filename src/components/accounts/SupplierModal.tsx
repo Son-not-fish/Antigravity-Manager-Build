@@ -14,6 +14,7 @@ import {
     KeyRound,
     ListChecks,
     RefreshCw,
+    RotateCcw,
     Save,
     Search,
     Settings,
@@ -27,13 +28,15 @@ import {
     getSupplierConfig,
     querySupplierAccountUsage,
     saveSupplierConfig,
+    testSupplierConnection,
 } from '../../services/accountService';
-import type {
-    Account,
-    SupplierCheckResult,
-    SupplierProgressEvent,
-    SupplierSingleUsageResult,
-    SupplierUploadResult,
+import {
+    DEFAULT_SUPPLIER_BASE_URL,
+    type Account,
+    type SupplierCheckResult,
+    type SupplierProgressEvent,
+    type SupplierSingleUsageResult,
+    type SupplierUploadResult,
 } from '../../types/account';
 import { isAccountAbnormal } from '../../utils/accountStatus';
 import { copyToClipboard } from '../../utils/clipboard';
@@ -52,7 +55,7 @@ interface SupplierModalProps {
     onRefreshAccounts: () => Promise<void>;
 }
 
-const DEFAULT_SUPPLIER_BASE_URL = 'https://g01web.agentdata.vip/api/supplier';
+
 
 export function SupplierModal({
     isOpen,
@@ -77,8 +80,9 @@ export function SupplierModal({
         on_conflict: 'update',
     });
     const [showApiKey, setShowApiKey] = useState(false);
-    const [isConfigOpen, setIsConfigOpen] = useState(false);
+    const [isConfigOpen, setIsConfigOpen] = useState(true);
     const [isSavingConfig, setIsSavingConfig] = useState(false);
+    const [isTestingConn, setIsTestingConn] = useState(false);
 
     // Upload options
     const [onlyUnuploaded, setOnlyUnuploaded] = useState(true);
@@ -128,7 +132,7 @@ export function SupplierModal({
                     api_key: resolvedKey,
                     on_conflict: resolvedConflict,
                 });
-                setIsConfigOpen(!resolvedKey);
+                setIsConfigOpen(true);
             })
             .catch(() => {
                 if (!cancelled) {
@@ -246,6 +250,32 @@ export function SupplierModal({
 
     const handleSaveConfigClick = async () => {
         await persistConfigIfNeeded(true);
+    };
+
+    const handleTestConnectionClick = async () => {
+        if (isTestingConn) return;
+        const cleanKey = apiKey.trim();
+        if (!cleanKey) {
+            setIsConfigOpen(true);
+            showToast(
+                t('accounts.supplier.config_missing_key', '请先填写台子接口认证令牌 (yfp_...)'),
+                'warning'
+            );
+            return;
+        }
+        setIsTestingConn(true);
+        try {
+            const res = await testSupplierConnection({
+                base_url: (baseUrl || DEFAULT_SUPPLIER_BASE_URL).trim(),
+                api_key: cleanKey,
+                on_conflict: onConflict,
+            });
+            showToast(res.message, 'success');
+        } catch (err) {
+            showToast(`${t('common.error')}: ${err}`, 'error');
+        } finally {
+            setIsTestingConn(false);
+        }
     };
 
     const effectiveAccountIds = useMemo(() => {
@@ -586,9 +616,21 @@ export function SupplierModal({
                         <div className="p-4 rounded-xl border border-gray-200 dark:border-base-300 bg-gray-50/80 dark:bg-base-200/40 space-y-3">
                             <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                                 <div className="md:col-span-5">
-                                    <label className="block text-[11px] font-semibold text-gray-600 dark:text-gray-300 mb-1">
-                                        {t('accounts.supplier.base_url', '接口地址')}
-                                    </label>
+                                    <div className="flex items-center justify-between mb-1">
+                                        <label className="block text-[11px] font-semibold text-gray-600 dark:text-gray-300">
+                                            {t('accounts.supplier.base_url', '接口地址')}
+                                        </label>
+                                        {baseUrl.trim() !== DEFAULT_SUPPLIER_BASE_URL && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setBaseUrl(DEFAULT_SUPPLIER_BASE_URL)}
+                                                className="text-[10px] text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-0.5"
+                                            >
+                                                <RotateCcw className="w-2.5 h-2.5" />
+                                                <span>恢复默认</span>
+                                            </button>
+                                        )}
+                                    </div>
                                     <input
                                         type="text"
                                         value={baseUrl}
@@ -639,19 +681,34 @@ export function SupplierModal({
                                 </div>
                             </div>
 
-                            <div className="flex items-center justify-between gap-2 pt-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                                 <span className="text-[11px] text-gray-500 dark:text-gray-400 font-mono truncate">
-                                    POST {baseUrl.trim() || DEFAULT_SUPPLIER_BASE_URL}/import/refresh-tokens
+                                    当前地址: {baseUrl.trim() || DEFAULT_SUPPLIER_BASE_URL}
                                 </span>
-                                <button
-                                    type="button"
-                                    disabled={isSavingConfig || isRunning}
-                                    onClick={handleSaveConfigClick}
-                                    className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50 shrink-0"
-                                >
-                                    <Save className="w-3.5 h-3.5" />
-                                    <span>{t('accounts.supplier.save_config', '保存配置')}</span>
-                                </button>
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <button
+                                        type="button"
+                                        disabled={isTestingConn || isSavingConfig || isRunning}
+                                        onClick={handleTestConnectionClick}
+                                        className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-base-300 bg-white dark:bg-base-100 hover:bg-gray-50 dark:hover:bg-base-200 text-gray-700 dark:text-gray-200 text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                                    >
+                                        {isTestingConn ? (
+                                            <RefreshCw className="w-3.5 h-3.5 animate-spin text-cyan-600" />
+                                        ) : (
+                                            <Activity className="w-3.5 h-3.5 text-cyan-600" />
+                                        )}
+                                        <span>测试连接</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={isSavingConfig || isRunning}
+                                        onClick={handleSaveConfigClick}
+                                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                                    >
+                                        <Save className="w-3.5 h-3.5" />
+                                        <span>{t('accounts.supplier.save_config', '保存配置')}</span>
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     )}
