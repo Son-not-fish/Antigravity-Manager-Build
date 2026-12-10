@@ -346,6 +346,7 @@ export interface ExperimentalConfig {
     enable_usage_scaling: boolean;
     payload_storage_mode?: 'simple' | 'full';
     request_type_mode?: 'agent' | 'standard' | 'none';
+    auto_ban_probe_on_quota?: boolean;
     log_retention_days?: number;
     thinking_store_enabled?: boolean;
     thinking_retention_days?: number;
@@ -381,6 +382,7 @@ export interface AppConfig {
     theme: string;
     auto_refresh: boolean;
     refresh_interval: number;
+    idle_refresh_interval?: number | null;
     /** 启动完成、账号加载就绪后异步刷新一次全部配额 */
     startup_refresh?: boolean;
     /** 批量配额刷新与启动探测时的同时探测账号数（滑动窗口容量），默认 5，范围 1~20 */
@@ -454,6 +456,7 @@ export interface ProxyEntry {
     id: string;
     name: string;
     url: string;
+    skip_tls_verify?: boolean;
     auth?: ProxyAuth;
     enabled: boolean;
     priority: number;

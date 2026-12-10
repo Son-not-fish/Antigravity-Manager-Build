@@ -1,4 +1,4 @@
-use crate::models::{Account, AccountBanInfo, AntigravityAccessInfo, TokenData};
+use crate::models::{Account, AccountBanInfo, AccountProbeState, AntigravityAccessInfo, TokenData};
 use crate::modules::{account, config, logger, oauth, quota};
 use futures::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -675,12 +675,19 @@ async fn refresh_token_forced(acc: &Account) -> Result<TokenData, String> {
     .with_oauth_client_key(client_key))
 }
 
+#[derive(Debug, Clone)]
+enum AccessLockSyncAction {
+    MarkBanned(AccountBanInfo),
+    ClearBan,
+    MarkValidationBlocked(String),
+}
+
 struct SingleAccountProbeOutput {
     account_id: String,
     email: String,
     access: AntigravityAccessInfo,
     refreshed_token: Option<TokenData>,
-    ban_action: Option<Result<AccountBanInfo, ()>>,
+    ban_action: Option<AccessLockSyncAction>,
 }
 
 /// 检测单个账号是否拥有反重力（Antigravity）登录与使用权限
@@ -862,7 +869,9 @@ async fn probe_single_account_access(
         LoadCodeAssistProbeResult::Forbidden(body) => {
             let denied = classify_403_access_denial(&body, None, None, now);
             let ban_act = if denied.status == "tos_banned" {
-                AccountBanInfo::classify_upstream(403, &body).map(Ok)
+                AccountBanInfo::classify_upstream(403, &body).map(AccessLockSyncAction::MarkBanned)
+            } else if denied.status == "validation_required" {
+                Some(AccessLockSyncAction::MarkValidationBlocked(body))
             } else {
                 None
             };
@@ -993,7 +1002,10 @@ async fn probe_single_account_access(
         );
         // 若仅是地域 IP 不支持（如代理出口在受限区），同样明确呈现 region_restricted
         let ban_act = if denied.status == "tos_banned" {
-            AccountBanInfo::classify_upstream(403, &forbidden_body).map(Ok)
+            AccountBanInfo::classify_upstream(403, &forbidden_body)
+                .map(AccessLockSyncAction::MarkBanned)
+        } else if denied.status == "validation_required" {
+            Some(AccessLockSyncAction::MarkValidationBlocked(forbidden_body))
         } else {
             None
         };
@@ -1010,9 +1022,9 @@ async fn probe_single_account_access(
         };
     }
 
-    // 第 4 层：数据面 `v1internal:generateContent` 真实推理探针（揪出控制面仍返回 200 的隐藏 TOS 封号）
+    // 第 4 层：数据面 `v1internal:generateContent` 真实推理探针（对齐 v5.0.6-beta.6 权威探针状态机）
     let mut data_plane_verified = false;
-    let mut ban_action: Option<Result<AccountBanInfo, ()>> = None;
+    let mut ban_action: Option<AccessLockSyncAction> = None;
 
     if deep_probe {
         match quota::probe_account_ban(
@@ -1044,13 +1056,51 @@ async fn probe_single_account_access(
                     } else {
                         None
                     },
-                    ban_action: Some(Ok(ban_info)),
+                    ban_action: Some(AccessLockSyncAction::MarkBanned(ban_info)),
                 };
             }
-            quota::BanProbeOutcome::NotBanned => {
+            quota::BanProbeOutcome::ValidationRequired(raw_body) => {
+                let extracted_url = extract_first_https_url(&raw_body);
+                let concise_msg = serde_json::from_str::<serde_json::Value>(&raw_body)
+                    .ok()
+                    .and_then(|v| {
+                        v.pointer("/error/message")
+                            .and_then(|m| m.as_str())
+                            .or_else(|| v.get("message").and_then(|m| m.as_str()))
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_else(|| raw_body.trim().chars().take(260).collect());
+                return SingleAccountProbeOutput {
+                    account_id: acc.id,
+                    email: acc.email,
+                    access: AntigravityAccessInfo {
+                        eligible: false,
+                        status: "validation_required".to_string(),
+                        reason_code: Some("VALIDATION_REQUIRED".to_string()),
+                        reason_message: Some(if concise_msg.is_empty() {
+                            "数据面推理探针触发风控验证挑战，需完成验证后才可使用反重力".to_string()
+                        } else {
+                            concise_msg
+                        }),
+                        tier_id: resolved_tier_id,
+                        project_id: resolved_project_id,
+                        validation_url: extracted_url,
+                        appeal_url: None,
+                        data_plane_verified: true,
+                        checked_at: now,
+                    },
+                    refreshed_token: if should_save_token {
+                        Some(active_token)
+                    } else {
+                        None
+                    },
+                    ban_action: Some(AccessLockSyncAction::MarkValidationBlocked(raw_body)),
+                };
+            }
+            quota::BanProbeOutcome::Healthy => {
                 data_plane_verified = true;
                 if acc.banned {
-                    ban_action = Some(Err(()));
+                    ban_action = Some(AccessLockSyncAction::ClearBan);
                 }
             }
             quota::BanProbeOutcome::Unknown => {
@@ -1073,6 +1123,33 @@ async fn probe_single_account_access(
                             project_id: resolved_project_id,
                             validation_url: None,
                             appeal_url: acc.ban_appeal_url.clone(),
+                            data_plane_verified: false,
+                            checked_at: now,
+                        },
+                        refreshed_token: if should_save_token {
+                            Some(active_token)
+                        } else {
+                            None
+                        },
+                        ban_action: None,
+                    };
+                }
+                // 对齐 v5.0.6-beta.6：若账号处于未解除的验证锁且本次探针未知，同样不得误判恢复
+                if acc.validation_blocked {
+                    return SingleAccountProbeOutput {
+                        account_id: acc.id,
+                        email: acc.email,
+                        access: AntigravityAccessInfo {
+                            eligible: false,
+                            status: "validation_required".to_string(),
+                            reason_code: Some("VALIDATION_REQUIRED".to_string()),
+                            reason_message: acc.validation_blocked_reason.clone().or_else(|| {
+                                Some("账号处于未解除的 Google 验证锁定状态".to_string())
+                            }),
+                            tier_id: resolved_tier_id,
+                            project_id: resolved_project_id,
+                            validation_url: acc.validation_url.clone(),
+                            appeal_url: None,
                             data_plane_verified: false,
                             checked_at: now,
                         },
@@ -1117,7 +1194,7 @@ fn persist_access_probe_outputs(outputs: &[SingleAccountProbeOutput]) -> Result<
         return Ok(());
     }
 
-    // 先在主文件锁下批量写入 antigravity_access 与刷新后的 token / validation_url
+    // 先在主文件锁下批量写入 antigravity_access 与刷新后的 token / validation_url / probe_state
     {
         let _guard = account::lock_account_file_updates()?;
         for out in outputs {
@@ -1131,20 +1208,32 @@ fn persist_access_probe_outputs(outputs: &[SingleAccountProbeOutput]) -> Result<
                 }
                 if out.access.data_plane_verified {
                     acc.last_ban_probed_at = Some(out.access.checked_at);
+                    acc.probe_state = Some(match out.access.status.as_str() {
+                        "tos_banned" => AccountProbeState::Banned,
+                        "validation_required" => AccountProbeState::ValidationRequired,
+                        _ => AccountProbeState::Healthy,
+                    });
                 }
                 account::save_account(&acc)?;
             }
         }
     }
 
-    // 同步封禁或解封标记（其内部会获取 ACCOUNT_INDEX_LOCK 并通知网关重载）
+    // 同步封禁、解封或验证阻断标记（其内部会获取 ACCOUNT_INDEX_LOCK 并通知网关重载）
     for out in outputs {
         match &out.ban_action {
-            Some(Ok(ban_info)) => {
+            Some(AccessLockSyncAction::MarkBanned(ban_info)) => {
                 let _ = account::mark_account_banned(&out.account_id, ban_info);
             }
-            Some(Err(())) => {
+            Some(AccessLockSyncAction::ClearBan) => {
                 let _ = account::clear_account_ban(&out.account_id);
+            }
+            Some(AccessLockSyncAction::MarkValidationBlocked(raw_reason)) => {
+                let _ = account::mark_account_validation_blocked(
+                    &out.account_id,
+                    out.access.checked_at + 600,
+                    raw_reason,
+                );
             }
             None => {}
         }

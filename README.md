@@ -1,5 +1,5 @@
 # Antigravity Tools 🚀
-> Professional Account Management & Protocol Proxy System for AI Services (v5.0.6)
+> Professional Account Management & Protocol Proxy System for AI Services (v5.0.4)
 
 <div align="center">
   <img src="public/icon.png" width="100" height="100" alt="Antigravity Tools Logo">
@@ -11,7 +11,7 @@
       <img src="https://img.shields.io/github/v/release/lbjlaq/Antigravity-Manager?color=blue&style=flat-square" alt="GitHub release">
     </a>
     <a href="https://github.com/lbjlaq/Antigravity-Manager">
-      <img src="https://img.shields.io/badge/Version-5.0.6-blue?style=flat-square" alt="Version">
+      <img src="https://img.shields.io/badge/Version-5.0.4-blue?style=flat-square" alt="Version">
     </a>
     <img src="https://img.shields.io/badge/Tauri-v2-orange?style=flat-square" alt="Tauri">
     <img src="https://img.shields.io/badge/Backend-Rust-red?style=flat-square" alt="Rust">
@@ -416,10 +416,11 @@ Accounts that share one exit IP, or log in from datacenter IPs, are easier to li
    ```text
    socks5://user:pass@203.0.113.10:1080
    http://user:pass@203.0.113.11:8080
+   https://user:pass@203.0.113.13:8443
    203.0.113.12:8080:user:pass
    ```
 
-   `host:port:user:pass` lines (the ProxyLane static IP export format) are imported as `http://`. A rotating residential session per account looks like:
+   Explicit `http://`, `https://`, `socks5://` and `socks5h://` URLs keep their scheme. Scheme-less entries use the protocol selected in the import dialog (HTTP by default). For self-signed TLS certificates, enable **Skip TLS certificate verification** in the proxy editor; this also disables certificate checks for destination sites reached through that proxy. A rotating residential session per account looks like:
 
    ```text
    http://USER_c_US_city_Chicago_s_acc01_ttl_72h:PASS@us.gw.proxylane.dev:10000
@@ -653,7 +654,7 @@ In clients that support OpenAI protocol (e.g., Cherry Studio), you can configure
 
 ## 📝 Changelog
 
-> Latest version **v5.0.6** (2026-12-06): Reliable account ban-probe cooldown persistence and dynamic model selection (Fixes #4201, PR #4218, #4221); Hub desktop credential fallback on account switch (Fixes #4149, PR #4169); configurable non-network `requestType` with the existing default preserved (Fixes #4160, PR #4170); OAuth code resubmission success handling (Fixes #4193, PR #4196); Accounts-page accessibility improvements (PR #4182, #4183); corrected ProxyLane pricing and English README navigation (PR #4197, #4179). (Thanks to @koeria, @chenxiaokeng666-prog, @SwiftAdviser)
+> Latest version **v5.0.3** (2026-11-06): Quota attribution governance and scheduling-core refactor — internal gateway throttling predicates converged into the single source of truth `policy::is_internal_gateway_exhaustion` (eradicating the 503 misattribution that accounted for 92.6% of all 5xx), plus a dedicated 403 ban attribution code `account_forbidden`; upstream-declared quota exhaustion is fully decoupled from the adaptive circuit breaker (so `QuotaExhausted` accounts stay locked even with the breaker disabled), retry loops now carry `attempted_accounts` to stop hammering the same exhausted account, and the positive-quota filter moved ahead of priority convergence to eliminate the zero-quota high-priority pool-starvation deadlock (Fixes #3838, #3841, PR #3845); pedal mode was rebuilt from hard disabling into top-priority competition, preserving Prompt Cache while spilling concurrency over automatically (PR #3840); the timeout contract removed the 135s/160s hard truncation, restoring a 180s first-byte baseline, a 270s multimodal ceiling, and a single pipeline-level global budget, with Codex / Legacy streams converged onto the shared lifecycle and adaptive thinking-phase promotion (Fixes #3816, #3821, Ref #3763); model routing now gives custom mappings absolute precedence, hard-retires legacy models with map-before-judge ordering, adds pool-adaptive dark routing, and converges the physical upstream model onto `X-Upstream-Model` (Fixes #2065, Ref #3764, #3769, #3815); 400 bad-image in-place self-healing with fingerprint blacklisting, default-on freshness sliding window, and Responses protocol log redaction plus vision-token accounting (Fixes #3758, #3824, #3756); prompt sanitization track separation preserving user text, adaptive CTF policy stripping, and inbound Gzip decompression (Fixes #3764, #3781); GCP Vertex AI enterprise accounts with one-click Project ID fetch, Antigravity IDE 2.6.0+ triple-write account switching with process-identity convergence, account deletion consistency, Web/Docker OAuth and update-settings fixes, and DeepSeek Harness one-click sync (Fixes #3823, #3829, #3806, #3802, #3754); Linux remote-desktop keep-alive, macOS Mini HUD main-thread scheduling, UI/font zoom and tray interaction polish (Fixes #3752, #3757, #3744); tool-signature cache write-amplification mitigation, token dual-perspective stats with TTFT, and QoS deadlock fixes (PR #3765, PR #3774, Fixes #3810, #3749); multi-agent root-session normalization with credential-level stickiness, and 3P phantom-quota governance (Fixes #3789, #3809).
 
 👉 **[View Full Changelog → CHANGELOG_EN.md](CHANGELOG_EN.md)**
 

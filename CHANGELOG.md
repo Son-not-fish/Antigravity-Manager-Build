@@ -3,23 +3,58 @@
 > 完整版本历史记录。返回项目主页请查看 [README_ZH.md](README_ZH.md) | [English Changelog](CHANGELOG_EN.md)。
 
 *   **版本演进**:
-    *   **v5.0.6 (2026-12-06)**:
-        > v5.0.6 聚焦账号封禁探针可靠性、OAuth 与切号流程、账户页无障碍体验，并修正合作中转站价格和英文文档导航。
+    *   **v5.0.6-beta.6 (2026-12-10)**:
+        -   **[账号状态与列表体验] 探针状态优先、验证锁修复与勾选滚动回归 (Ref #3630, Fixes #4252, Thanks to @jeikl)**:
+            -   **推理探针优先于配额落盘**: 将数据面推理探针结论作为账号状态权威来源，配额接口返回 200 不再清除验证锁，重探冷却到期也不代表账号恢复；旧探针或并发结果不得覆盖新增的验证与封禁状态。(Ref #3630, Thanks to @jeikl)
+            -   **修复勾选账号后列表滚动/塌陷**: 在复选框聚焦前保存列表滚动位置，并在选择状态引起工具栏插入、动态分页等布局变化后恢复；扩大复选框点击区域，保持原工具栏布局与键盘可访问性。(Fixes #4252, Ref #4171, Thanks to @jeikl)
+        -   **[Responses 日志] 非流式工具调用与命名空间完整展示 (Ref #1643, PR #4249, Thanks to @cubelikeplayDaniel)**:
+            -   **非流式 Responses 工具调用**: 结构化响应查看器按顺序展示消息、推理摘要、普通函数调用及自定义工具调用，保留调用 ID 与输入；修复历史工具调用 `namespace` 折叠，仅影响日志展示，不改变网关响应或存储。(PR #4249, Thanks to @cubelikeplayDaniel)
+        -   **[账号探针与桌面凭据] 恢复 Beta 探针冷却、模型选择与 Hub 回退写入 (PR #4253, PR #4254, Ref #4201, #4218, #4221, #4149, #4169, Thanks to @cubelikeplayDaniel, @koeria)**:
+            -   **封禁探针冷却与模型选择**: 无结论探针保留上次确定探针时间，避免过早重试；从官方可用模型目录动态选择后台探针模型，同时保留验证挑战与封禁锁优先级及并发保护。(PR #4253, Ref #4201, #4218, #4221, Thanks to @cubelikeplayDaniel)
+            -   **Hub 凭据回退同步**: Hub 切号时同步已有配置的共享回退凭据，并沿用 Beta 原子写入；agy、WSL 与 Keyring 共享写入路径保持隔离。Windows Hub 真机验证仍待社区反馈。(PR #4254, Ref #4149, #4169, Thanks to @cubelikeplayDaniel, @koeria)
 
-        -   **账号封禁探针持久化与模型解析修复**: 仅在探针得到权威 `NotBanned` 结果后持久化冷却时间；遇到 `Unknown` 时允许后续刷新立即重试，并动态解析可用的后台探针模型 (Fixes #4201, Ref #4200, PR #4218, #4221, Thanks to @koeria)。
-        -   **Hub 桌面端切号凭据回退**: 切换账号时同步更新 Hub 桌面端的数据目录凭据文件，避免系统钥匙串不可用时仍停留在欢迎页 (Fixes #4149, PR #4169, Thanks to @koeria)。
-        -   **非联网请求类型配置**: 新增实验性 `request_type_mode` 配置，可为非联网请求选择 `agent`、`standard` 或 `none`；默认保持原有行为 (Fixes #4160, PR #4170, Thanks to @koeria)。
-        -   **OAuth 补交授权码状态修复**: 若 OAuth 回调已保存账号，之后补交授权码会正确显示成功 (Fixes #4193, PR #4196, Thanks to @koeria)。
-        -   **账户页无障碍改进**: 为每页条数选择器关联可访问名称，并向列表/网格视图按钮公开选中状态 (PR #4182, #4183, Thanks to @chenxiaokeng666-prog)。
-        -   **合作伙伴信息与文档修正**: 将 ProxyLane 展示价格更正为 `$4.90`，并修复英文 README 的章节导航链接 (PR #4197, Thanks to @SwiftAdviser; PR #4179, Thanks to @chenxiaokeng666-prog)。
+    *   **v5.0.6-beta.5 (2026-12-08)**:
+        -   **[账号与标签管理] 支持自定义管理常用快捷标签与账号状态/等级判定加固 (Fixes #4242, PR #4246, PR #4228, PR #4233)**:
+            -   **常用快捷标签管理**: 账号标签编辑器新增「管理 / 完成」切换与 `localStorage` 持久化，支持新增、删除自定义常用快捷标签及一键恢复默认，并补全 12 国语言翻译。(Fixes #4242, PR #4246)
+            -   **订阅等级与原子保存**: 改为根据配额而非 OAuth 客户端推导订阅等级，区分 403 与封禁申诉；序列化账号设置更新并在写入失败时保留凭据。(PR #4228, PR #4233)
+        -   **[Linux 与代理池修复] Electron ASAR 索引解析、自签名 HTTPS 代理与工具日志展示 (Fixes #4234, PR #4244, PR #4235, PR #4243, Thanks to @ThermalEng)**:
+            -   **Linux Hub 指纹探测**: 解析 Electron ASAR (Chromium Pickle) 索引直接定位根 `package.json`/`product.json`，修复大 ASAR 文件与软链接可执行文件下的版本号及 CL 提取失败。(PR #4244, Thanks to @ThermalEng)
+            -   **代理池与监控日志**: 支持自签名 HTTPS 代理连接与分片请求读取（Fixes #4234, PR #4235）；在响应日志中展示工具调用记录（PR #4243）。
+        -   **[CLI、配置与前端稳定性] 代理感知切号、配置并发保护与无障碍优化 (PR #4232, PR #4229, PR #4227, PR #4230, PR #4222, PR #4219, PR #4220)**:
+            -   **CLI 与配置持久化**: 新增 `agy` 代理感知切号与复用策略（PR #4232）；序列化代理配置变更并保留排队编辑（PR #4229）；保存配置时保留更新通道状态（PR #4227）。
+            -   **前端与无障碍**: 丢弃 Token 统计过期异步响应（PR #4230）；补全繁体中文局部用量翻译（PR #4222）；为通用设置下拉框关联 `<label>` 并暴露 Token 统计选中视图语义（PR #4219, PR #4220）。
 
-    *   **v5.0.5 (2026-12-03)**:
-        > 从 v5.0.4 演进至 v5.0.5，历经 11 个预览版持续迭代，系统完成了文本请求按账号主动并发/RPM 限流、Token 级模型权限管控与账号绑定、CLI/Headless 生态加固及 UI 交互全面打磨：
+    *   **v5.0.6-beta.4 (2026-12-05)**:
+        -   **[Token 统计] 本地 Token 用量报告（与 Antigravity Manager 共享采集实现）(PR #4217)**:
+            -   **新增「网关 / 本地」数据源切换**: Token 统计页新增数据源切换（默认仍为网关），本地模式读取本机 `antigravity`、`agy`（Antigravity Tools）与 `gemini_cli` 三类客户端的历史用量，按区间聚合总量、来源与模型明细；缺失的细分项显示为「—」而非 0，本地总量不代表计费、配额或网关账号归属。
+            -   **只读采集与隐私加固**: 采集器为 Manager 规范实现的原样快照（逐文件 SHA-256 与清单校验），仅只读扫描源历史；SQLite 读取使用私有临时副本（`0700` 目录、`0600` 文件，Windows 走当前用户 LocalAppData），并在打开期间持续校验源指纹以拒绝并发变更。
+            -   **桌面与 Web/Headless 双入口**: 桌面端经 Tauri IPC 读取系统 HOME（可选 `GEMINI_CLI_HOME`）；Web/Headless 端经管理员鉴权的 `GET /api/stats/token/local` 提供，仅当显式配置绝对路径的 `ABV_LOCAL_USAGE_HOME`（及可选的 `ABV_LOCAL_USAGE_GEMINI_HOME`）时启用，未配置时返回未配置状态的空报告，不回退到环境 HOME。Docker 侧提供 `.env.example`、README 与 compose 示例说明。
+        -   **[无障碍] 设置区与仪表盘展示视图的选中语义 (PR #4208, PR #4209)**:
+            -   **设置区当前分区**: 为设置页侧边导航补充当前分区选中语义（`aria-current` / 选中态），提升键盘与读屏可感知性。(PR #4208)
+            -   **仪表盘展示视图**: 为仪表盘展示视图切换补充 `aria-pressed` 选中状态，使当前视图对辅助技术可辨识。(PR #4209)
 
-        -   **调度内核与限流**: 新增进程级 `TextScheduler` 实现文本请求按账号主动并发上限与 60s 严格滑动窗口 RPM 限流（支持 `ABV_TEXT_*` 环境变量与热更新），`CacheFirst` 饱和原地等待不解绑、`Balance` 自动溢出；支持模型账号绑定（Exclusive/Priority）、Google AI Plus 订阅识别与 `/v1/quota` 编程接口 (Ref #4174, Fixes #4004, #470, PR #4161)。
-        -   **Token 权限与统计治理**: 支持 UserToken 按模型通配符白名单/黑名单、别名搜索与多标签管理；统一 Token 统计时间窗语义并复用 `token_stats_hourly` 边界切分，修复 0–59 分整点桶偏移与今日真实请求数统计 (Fixes #1817, #3039, #4147, PR #4145, #4146, #4148, #4152, #4158, Thanks to @Lin-xun1113, @UnnamedPeople-Chin)。
-        -   **CLI 与平台安全加固**: 修复 macOS 被动 Keychain 无弹窗与 `changeAcl` 死锁、隔离 ACP 凭据；CLI `switch -c` 基于 `workspace_uris` 精准续接会话并加固 `Ctrl+Z` / `SIGTTOU` 锁清理；支持 Headless 独立产物与双端安装脚本 (Fixes #4043, PR #4062, #4091, #4097, #4114, #4167, Thanks to @zainulhasan, @r4p0)。
-        -   **前端体验与可访问性**: 账号列表新增持久化 `Claude/GPT` 配额显隐开关、自适应进度条与单行工具栏对齐；Hub 更新提示支持持久化关闭，新增无障碍 `SelectionCheckbox` 与 12 语种同步 (Fixes #4166, #4171, PR #4100, #4101, #4172, Thanks to @UnnamedPeople-Chin)。
+    *   **v5.0.6-beta.3 (2026-12-05)**:
+        -   **[配额计费与风控优化] `requestType` 全链路可配置、封禁探针 6h 冷却落盘与分级自动刷新 (Fixes #4160, Fixes #4201, Fixes #4206, PR #4170, PR #4202, Thanks to @koeria)**:
+            -   **非联网请求 `requestType` 模式全链路生效**: 新增 `experimental.request_type_mode`（`agent` | `standard` | `none`，默认 `agent`），并修复 OpenAI / Claude / Gemini 出站信封组装、`inbound.rs` 兜底及 Headless/Docker 冷启动未读取该配置导致带工具请求仍被覆写为 `agent`（4× 计费）的问题。(Fixes #4160, PR #4170, Thanks to @koeria)
+            -   **封禁探针 6h 冷却持久化、模型升级与 Chrome TLS 对齐**: 持久化 `NotBanned` 后的 `last_ban_probed_at` 修复每次查额度重复触发探针的问题，将 `BAN_PROBE_MODEL` 从即将下线的 `gemini-3.8-flash-low` 切换为 `gemini-3.8-flash-medium`，对齐常规代理的 Chrome TLS 仿真客户端，并新增实验性开关 `experimental.auto_ban_probe_on_quota`（默认开启，关闭后正常账号查额度跳过自动探针）。(Fixes #4201, PR #4202, Thanks to @koeria)
+            -   **后台自动刷新分级间隔**: 新增 `idle_refresh_interval` 配置，支持区分「当前/活跃账号」与「其余闲置账号」的后台刷新周期（留空跟随主间隔，设为 `0` 仅刷新当前/活跃账号），在保证热切换灵敏度的同时降低全池轮询频率。(Fixes #4206)
+        -   **[账号页无障碍增强] 筛选按钮语义与刷新设置控件标签 (PR #4198, PR #4199, Thanks to @chenxiaokeng666-prog)**:
+            -   **筛选与刷新控件无障碍**: 为账号页筛选按钮补充本地化 `aria-label` 与 `aria-pressed` 选中状态（PR #4198）；为刷新菜单的 2 个开关和 2 个数字输入框关联原生 `<label>` / `aria-labelledby`（PR #4199）。(Thanks to @chenxiaokeng666-prog)
+
+    *   **v5.0.6-beta.2 (2026-12-04)**:
+        -   **[UI/UX 与无障碍全面打磨、i18n 补全] 响应式布局、控件一致性、弹窗提示与主题切换轻量化 (Ref #4186, PR #4187, PR #4188, PR #4190, Thanks to @UnnamedPeople-Chin)**:
+            -   **响应式布局与导航栏适配**: 修复 `1280px` / `1440px` 导航栏溢出、Tauri 拖拽区域遮挡弹窗问题，以及 `1024px` 下 Dashboard、Accounts、流量监控与 Token Stats 的排版与配额胶囊可读性，并完善 `prefers-reduced-motion` 支持。(PR #4187)
+            -   **控件一致性与无障碍**: 统一替换剩余 DaisyUI `.checkbox` 为 `<Checkbox />`，让行/卡片操作按钮常驻可见，修复 `UserToken` 表格溢出与弹窗裁剪，补全图标按钮 `aria-label`。(PR #4188)
+            -   **i18n 与 Web 运行时体验**: 补全 `zh.json` 缺失翻译、清理硬编码中文，将原生 `alert()`/`confirm()` 替换为应用内 Toast / `ModalDialog`，并优化 Web 模式兼容性。(PR #4190)
+            -   **主题切换轻量化**: 移除全屏 View Transitions 扩散动画，改回零额外内存与重绘开销的瞬时切换并冻结切换瞬间子元素 `transition`。(Ref #4186)
+        -   **[账号页无障碍与 OAuth 登录兜底] 分页标签、视图选中态与 Docker/Web OAuth 回调容错 (Fixes #4193, PR #4182, PR #4183, PR #4196)**:
+            -   **账号页无障碍增强**: 为分页每页条数选择器关联原生 `<label>`（PR #4182），为列表/网格视图切换按钮补充 `aria-pressed` 选中状态（PR #4183）。(Thanks to @chenxiaokeng666-prog)
+            -   **Docker/Web OAuth 回调容错**: 当回调已成功保存账号但前端错过 `oauth-success` 消息时，手动提交 code 触发 `No active OAuth flow` 后自动刷新账号列表并识别为成功。(Fixes #4193, PR #4196, Thanks to @koeria)
+            -   **Token 统计金额趋势修正**: 修复 `AppleBentoView` 金额趋势曲线误用 `inputSeries` 的问题，改为按加权平均单价计算 `costSeries`。(Ref #4184, Thanks to @cubelikeplayDaniel)
+
+    *   **v5.0.6-beta.1 (2026-12-03)**:
+        -   **[上游连接池性能优化] `UpstreamClient` HTTP/2 按最小并发分片连接池 (PR #4176)**:
+            -   **`ShardedClientPool` 与 RAII `ClientLease`**: 将 `default_client` 与 `client_cache` 从单 `Client` 升级为默认 4 分片（支持 `ANTIGRAVITY_UPSTREAM_CLIENT_SHARDS` 环境变量调整，范围 `1..=16`）的最小并发分片池；通过无锁 `compare_exchange(0, 1)` 快路径将单流/低并发请求固定在 shard `0` 以保留热连接复用，突发并发自动分散至独立 TCP/HTTP2 连接，显著降低高并发大请求体下的队头阻塞与拥塞等待。
 
     *   **v5.0.5-beta.11 (2026-12-03)**:
         -   **[调度内核与限流] 文本请求按账号主动并发与滑动窗口 RPM 限流 (Ref #4174)**:

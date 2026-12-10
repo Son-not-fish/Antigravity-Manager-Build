@@ -24,6 +24,13 @@ import DebugConsole from '../components/debug/DebugConsole';
 import ProxyPoolSettings from '../components/settings/ProxyPoolSettings';
 import { motion } from 'framer-motion';
 import { ZOOM_LEVELS, getStoredZoom, applyZoom } from '../utils/zoom';
+import { rebaseConfigDraft } from '../services/configCoordinator';
+import {
+    clampUpdateCheckInterval,
+    resolveInitialUpdateSettings,
+    stripNonAppConfigUpdateFields,
+    type UpdateSettingsState,
+} from '../utils/settingsUpdateState';
 
 function normalizeDataDirDisplay(path: string): string {
     const trimmed = path.trim();
@@ -44,10 +51,18 @@ function normalizeDataDirDisplay(path: string): string {
 
 function Settings() {
     const { t } = useTranslation();
-    const { config, loadConfig, saveConfig, updateLanguage, updateTheme } = useConfigStore();
+    const { config, loadConfig, saveConfig, updateLanguage, updateTheme, mutateConfig } = useConfigStore();
     const { enable, disable, isEnabled } = useDebugConsole();
     const [activeTab, setActiveTab] = useState<'general' | 'account' | 'proxy' | 'advanced' | 'debug' | 'about'>('general');
-    const [appVersion, setAppVersion] = useState<string>('5.0.6');
+    const [appVersion, setAppVersion] = useState<string>('5.0.6-beta.6');
+    const appVersionRef = useRef<string>('5.0.6-beta.6');
+    const [updateSettings, setUpdateSettings] = useState<UpdateSettingsState>(() =>
+        resolveInitialUpdateSettings({}, '5.0.6-beta.6')
+    );
+    const [updateIntervalDraft, setUpdateIntervalDraft] = useState<string>('24');
+    const [autoLaunchEnabled, setAutoLaunchEnabled] = useState<boolean>(false);
+    const autoLaunchLoadedRef = useRef<boolean>(false);
+    const configBaseRef = useRef<AppConfig | null>(null);
     const [formData, setFormData] = useState<AppConfig>({
         language: 'zh',
         theme: 'system',
@@ -212,26 +227,27 @@ function Settings() {
         // 加载更新设置
         invoke<{ auto_check: boolean; last_check_time: number; check_interval_hours: number; update_channel?: 'stable' | 'beta' }>('get_update_settings')
             .then(settings => {
-                setFormData(prev => ({
-                    ...prev,
-                    auto_check_update: settings.auto_check,
-                    update_check_interval: settings.check_interval_hours,
-                    update_channel: settings.update_channel || (appVersion.includes('-') ? 'beta' : 'stable'),
-                }));
+                const resolved = resolveInitialUpdateSettings(settings, appVersionRef.current);
+                setUpdateSettings(resolved);
+                setUpdateIntervalDraft(String(resolved.check_interval_hours));
             })
             .catch(err => console.error('Failed to load update settings:', err));
 
         // 获取真实的开机自启状态
         invoke<boolean>('is_auto_launch_enabled')
             .then(enabled => {
-                setFormData(prev => ({ ...prev, auto_launch: enabled }));
+                autoLaunchLoadedRef.current = true;
+                setAutoLaunchEnabled(enabled);
             })
             .catch(err => console.error('Failed to get auto launch status:', err));
 
         // 获取应用真实版本号
         if (isTauri()) {
             import('@tauri-apps/api/app').then(({ getVersion }) => {
-                getVersion().then(v => setAppVersion(v)).catch(() => {});
+                getVersion().then(v => {
+                    appVersionRef.current = v;
+                    setAppVersion(v);
+                }).catch(() => {});
             });
         }
 
@@ -245,8 +261,21 @@ function Settings() {
     }, [loadConfig]);
 
     useEffect(() => {
-        if (config) {
-            setFormData(config);
+        if (!config) return;
+        setFormData(current => {
+            const next = rebaseConfigDraft(
+                { base: configBaseRef.current, draft: configBaseRef.current ? current : config, conflict: null },
+                config
+            );
+            if (next.conflict) {
+                configBaseRef.current = config;
+                return config;
+            }
+            configBaseRef.current = next.base;
+            return next.draft;
+        });
+        if (!autoLaunchLoadedRef.current && typeof config.auto_launch === 'boolean') {
+            setAutoLaunchEnabled(config.auto_launch);
         }
     }, [config]);
 
@@ -274,7 +303,11 @@ function Settings() {
                 return;
             }
 
-            await saveConfig(formData);
+            await saveConfig(stripNonAppConfigUpdateFields(formData));
+            const latestConfig = useConfigStore.getState().config;
+            if (latestConfig) {
+                configBaseRef.current = latestConfig;
+            }
             showToast(t('common.saved'), 'success');
 
             // 刷新当前 Hub 指纹与更新状态
@@ -646,6 +679,7 @@ function Settings() {
                                 ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm'
                                 : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
                                 }`}
+                            aria-pressed={activeTab === 'general'}
                             onClick={() => startTransition(() => setActiveTab('general'))}
                         >
                             {t('settings.tabs.general')}
@@ -655,6 +689,7 @@ function Settings() {
                                 ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm'
                                 : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
                                 }`}
+                            aria-pressed={activeTab === 'account'}
                             onClick={() => startTransition(() => setActiveTab('account'))}
                         >
                             {t('settings.tabs.account')}
@@ -664,6 +699,7 @@ function Settings() {
                                 ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm'
                                 : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
                                 }`}
+                            aria-pressed={activeTab === 'proxy'}
                             onClick={() => startTransition(() => setActiveTab('proxy'))}
                         >
                             {t('settings.tabs.proxy')}
@@ -673,6 +709,7 @@ function Settings() {
                                 ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm'
                                 : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
                                 }`}
+                            aria-pressed={activeTab === 'advanced'}
                             onClick={() => startTransition(() => setActiveTab('advanced'))}
                         >
                             {t('settings.tabs.advanced')}
@@ -682,6 +719,7 @@ function Settings() {
                                 ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm'
                                 : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
                                 }`}
+                            aria-pressed={activeTab === 'debug'}
                             onClick={() => startTransition(() => setActiveTab('debug'))}
                         >
                             {t('settings.tabs.debug')}
@@ -691,6 +729,7 @@ function Settings() {
                                 ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-sm'
                                 : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
                                 }`}
+                            aria-pressed={activeTab === 'about'}
                             onClick={() => startTransition(() => setActiveTab('about'))}
                         >
                             {t('settings.tabs.about')}
@@ -716,8 +755,9 @@ function Settings() {
 
                             {/* 语言选择 */}
                             <div>
-                                <label className="block text-sm font-medium text-gray-900 dark:text-base-content mb-2">{t('settings.general.language')}</label>
+                                <label htmlFor="settings-general-language" className="block text-sm font-medium text-gray-900 dark:text-base-content mb-2">{t('settings.general.language')}</label>
                                 <select
+                                    id="settings-general-language"
                                     className="w-full px-4 py-4 border border-gray-200 dark:border-base-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-gray-900 dark:text-base-content bg-gray-50 dark:bg-base-200"
                                     value={formData.language}
                                     onChange={(e) => {
@@ -743,8 +783,9 @@ function Settings() {
 
                             {/* 主题选择 */}
                             <div>
-                                <label className="block text-sm font-medium text-gray-900 dark:text-base-content mb-2">{t('settings.general.theme')}</label>
+                                <label htmlFor="settings-general-theme" className="block text-sm font-medium text-gray-900 dark:text-base-content mb-2">{t('settings.general.theme')}</label>
                                 <select
+                                    id="settings-general-theme"
                                     className="w-full px-4 py-4 border border-gray-200 dark:border-base-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-gray-900 dark:text-base-content bg-gray-50 dark:bg-base-200"
                                     value={formData.theme}
                                     onChange={(e) => {
@@ -762,7 +803,7 @@ function Settings() {
                             {/* 界面与字体缩放 */}
                             <div>
                                 <div className="flex justify-between items-center mb-2">
-                                    <label className="block text-sm font-medium text-gray-900 dark:text-base-content">
+                                    <label htmlFor="settings-general-ui-zoom" className="block text-sm font-medium text-gray-900 dark:text-base-content">
                                         {t('settings.general.ui_zoom', '界面与字体缩放')}
                                     </label>
                                     <span className="text-xs text-gray-500 dark:text-gray-400">
@@ -770,6 +811,7 @@ function Settings() {
                                     </span>
                                 </div>
                                 <select
+                                    id="settings-general-ui-zoom"
                                     className="w-full px-4 py-4 border border-gray-200 dark:border-base-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-gray-900 dark:text-base-content bg-gray-50 dark:bg-base-200"
                                     value={uiZoom}
                                     onChange={(e) => {
@@ -800,12 +842,13 @@ function Settings() {
                                 </div>
                                 <select
                                     className="w-full px-4 py-4 border border-gray-200 dark:border-base-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-gray-900 dark:text-base-content bg-gray-50 dark:bg-base-200"
-                                    value={formData.auto_launch ? 'enabled' : 'disabled'}
+                                    value={autoLaunchEnabled ? 'enabled' : 'disabled'}
                                     onChange={async (e) => {
                                         const enabled = e.target.value === 'enabled';
                                         try {
-                                            await invoke('toggle_auto_launch', { enable: enabled });
-                                            setFormData({ ...formData, auto_launch: enabled });
+                                            await mutateConfig(() => invoke('toggle_auto_launch', { enable: enabled }));
+                                            autoLaunchLoadedRef.current = true;
+                                            setAutoLaunchEnabled(enabled);
                                             showToast(enabled ? t('settings.general.auto_launch_enabled') : t('settings.general.auto_launch_disabled'), 'success');
                                         } catch (error) {
                                             showToast(`${t('common.error')}: ${error}`, 'error');
@@ -861,17 +904,26 @@ function Settings() {
                                         <input
                                             type="checkbox"
                                             className="sr-only peer"
-                                            checked={formData.auto_check_update ?? true}
+                                            checked={updateSettings.auto_check}
                                             onChange={async (e) => {
                                                 const enabled = e.target.checked;
+                                                const nextInterval = clampUpdateCheckInterval(
+                                                    updateIntervalDraft,
+                                                    updateSettings.check_interval_hours
+                                                );
                                                 try {
                                                     await invoke('save_update_settings', {
                                                         settings: {
                                                             auto_check: enabled,
-                                                            check_interval_hours: formData.update_check_interval ?? 24
+                                                            check_interval_hours: nextInterval
                                                         }
                                                     });
-                                                    setFormData({ ...formData, auto_check_update: enabled });
+                                                    setUpdateSettings(prev => ({
+                                                        ...prev,
+                                                        auto_check: enabled,
+                                                        check_interval_hours: nextInterval
+                                                    }));
+                                                    setUpdateIntervalDraft(String(nextInterval));
                                                     showToast(enabled ? t('settings.general.auto_check_update_enabled') : t('settings.general.auto_check_update_disabled'), 'success');
                                                 } catch (error) {
                                                     showToast(`${t('common.error')}: ${error}`, 'error');
@@ -883,7 +935,7 @@ function Settings() {
                                 </div>
 
                                 {/* 检查间隔 */}
-                                {formData.auto_check_update && (
+                                {updateSettings.auto_check && (
                                     <div className="ml-4">
                                         <label className="block text-sm font-medium text-gray-900 dark:text-base-content mb-2">{t('settings.general.update_check_interval')}</label>
                                         <input
@@ -891,16 +943,22 @@ function Settings() {
                                             className="w-32 px-4 py-4 border border-gray-200 dark:border-base-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-gray-900 dark:text-base-content bg-gray-50 dark:bg-base-200"
                                             min="1"
                                             max="168"
-                                            value={formData.update_check_interval ?? 24}
-                                            onChange={(e) => setFormData({ ...formData, update_check_interval: parseInt(e.target.value) })}
+                                            value={updateIntervalDraft}
+                                            onChange={(e) => setUpdateIntervalDraft(e.target.value)}
                                             onBlur={async () => {
+                                                const clamped = clampUpdateCheckInterval(
+                                                    updateIntervalDraft,
+                                                    updateSettings.check_interval_hours
+                                                );
+                                                setUpdateIntervalDraft(String(clamped));
                                                 try {
                                                     await invoke('save_update_settings', {
                                                         settings: {
-                                                            auto_check: formData.auto_check_update ?? true,
-                                                            check_interval_hours: formData.update_check_interval ?? 24
+                                                            auto_check: updateSettings.auto_check,
+                                                            check_interval_hours: clamped
                                                         }
                                                     });
+                                                    setUpdateSettings(prev => ({ ...prev, check_interval_hours: clamped }));
                                                     showToast(t('settings.general.update_check_interval_saved'), 'success');
                                                 } catch (error) {
                                                     showToast(`${t('common.error')}: ${error}`, 'error');
@@ -916,9 +974,9 @@ function Settings() {
                                     <div>
                                         <div className="font-medium text-gray-900 dark:text-base-content">{t('settings.about.update_channel')}</div>
                                         <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                                            {formData.update_channel === 'beta'
+                                            {updateSettings.update_channel === 'beta'
                                                 ? t('settings.about.channel_beta_hint')
-                                                : t('settings.about.channel_stable_desc', { defaultValue: '稳定版本，推荐日常生产使用' })}
+                                                : t('settings.about.channel_stable_desc')}
                                         </p>
                                     </div>
                                     <div className="inline-flex p-1 bg-gray-200/80 dark:bg-base-300 rounded-xl border border-gray-300/60 dark:border-base-100">
@@ -931,7 +989,7 @@ function Settings() {
                                                             update_channel: 'stable',
                                                         }
                                                     });
-                                                    setFormData(prev => ({ ...prev, update_channel: 'stable' }));
+                                                    setUpdateSettings(prev => ({ ...prev, update_channel: 'stable' }));
                                                     showToast(`${t('settings.about.update_channel')}: ${t('settings.about.channel_stable')}`, 'info');
                                                     handleCheckUpdate('stable');
                                                 } catch (err) {
@@ -939,7 +997,7 @@ function Settings() {
                                                 }
                                             }}
                                             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                                                (formData.update_channel || 'stable') === 'stable'
+                                                updateSettings.update_channel === 'stable'
                                                     ? 'bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm'
                                                     : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
                                             }`}
@@ -955,7 +1013,7 @@ function Settings() {
                                                             update_channel: 'beta',
                                                         }
                                                     });
-                                                    setFormData(prev => ({ ...prev, update_channel: 'beta' }));
+                                                    setUpdateSettings(prev => ({ ...prev, update_channel: 'beta' }));
                                                     showToast(`${t('settings.about.update_channel')}: ${t('settings.about.channel_beta')}`, 'info');
                                                     handleCheckUpdate('beta');
                                                 } catch (err) {
@@ -963,7 +1021,7 @@ function Settings() {
                                                 }
                                             }}
                                             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1 ${
-                                                formData.update_channel === 'beta'
+                                                updateSettings.update_channel === 'beta'
                                                     ? 'bg-white dark:bg-base-100 text-amber-600 dark:text-amber-400 shadow-sm'
                                                     : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
                                             }`}
@@ -1270,17 +1328,46 @@ function Settings() {
                                     </label>
                                 </div>
 
-                                <div className="mt-5 pt-5 border-t border-gray-50 dark:border-base-300 flex items-center gap-4 animate-in slide-in-from-top-1 duration-200">
-                                    <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">{t('settings.account.refresh_interval')}</label>
-                                    <div className="relative">
-                                        <input
-                                            type="number"
-                                            className="w-24 px-3 py-2 bg-gray-50 dark:bg-base-200 border border-gray-100 dark:border-base-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm font-bold text-blue-600 dark:text-blue-400"
-                                            min="1"
-                                            max="35791"
-                                            value={formData.refresh_interval}
-                                            onChange={(e) => setFormData({ ...formData, refresh_interval: isNaN(parseInt(e.target.value)) ? 1 : Math.min(Math.max(parseInt(e.target.value), 1), 35791) })}
-                                        />
+                                <div className="mt-5 pt-5 border-t border-gray-50 dark:border-base-300 flex flex-wrap items-center gap-6 animate-in slide-in-from-top-1 duration-200">
+                                    <div className="flex items-center gap-3">
+                                        <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">{t('settings.account.refresh_interval')}</label>
+                                        <div className="relative">
+                                            <input
+                                                type="number"
+                                                className="w-24 px-3 py-2 bg-gray-50 dark:bg-base-200 border border-gray-100 dark:border-base-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm font-bold text-blue-600 dark:text-blue-400"
+                                                min="1"
+                                                max="35791"
+                                                value={formData.refresh_interval}
+                                                onChange={(e) => setFormData({ ...formData, refresh_interval: isNaN(parseInt(e.target.value)) ? 1 : Math.min(Math.max(parseInt(e.target.value), 1), 35791) })}
+                                            />
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center gap-3">
+                                        <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider" title={t('settings.account.idle_refresh_interval_desc', { defaultValue: '留空则与主刷新间隔一致；设为 0 表示仅刷新当前/活跃账号，不自动轮询闲置账号' })}>
+                                            {t('settings.account.idle_refresh_interval', { defaultValue: '闲置账号间隔（分钟）' })}
+                                        </label>
+                                        <div className="relative">
+                                            <input
+                                                type="number"
+                                                className="w-24 px-3 py-2 bg-gray-50 dark:bg-base-200 border border-gray-100 dark:border-base-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm font-bold text-blue-600 dark:text-blue-400"
+                                                min="0"
+                                                max="35791"
+                                                placeholder={t('settings.account.idle_refresh_interval_placeholder', { defaultValue: '同主间隔' })}
+                                                value={formData.idle_refresh_interval ?? ''}
+                                                onChange={(e) => {
+                                                    const raw = e.target.value.trim();
+                                                    if (raw === '') {
+                                                        setFormData({ ...formData, idle_refresh_interval: null });
+                                                    } else {
+                                                        const parsed = parseInt(raw, 10);
+                                                        setFormData({
+                                                            ...formData,
+                                                            idle_refresh_interval: isNaN(parsed) ? null : Math.min(Math.max(parsed, 0), 35791)
+                                                        });
+                                                    }
+                                                }}
+                                            />
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -1594,7 +1681,7 @@ function Settings() {
                                             </h4>
                                             <p className={`text-xs mt-0.5 ${formData.antigravity_cli_executable ? 'text-blue-700 dark:text-blue-300/80' : 'text-gray-400 dark:text-gray-500'}`}>
                                                 {t('settings.advanced.patch_eligibility_desc', '新版 agy 二进制强制拦截未授权账号，此操作一键跳过本地准入拦截检查。')}
-                                                {!formData.antigravity_cli_executable && " (需先在上方设置或探测路径)"}
+                                                {!formData.antigravity_cli_executable && ` (${t('settings.advanced.cli_path_required_hint', { defaultValue: 'Set or detect path above first' })})`}
                                             </p>
                                         </div>
                                         <button
@@ -2299,7 +2386,7 @@ function Settings() {
                                                                 update_channel: 'stable',
                                                             }
                                                         });
-                                                        setFormData(prev => ({ ...prev, update_channel: 'stable' }));
+                                                        setUpdateSettings(prev => ({ ...prev, update_channel: 'stable' }));
                                                         setUpdateInfo(null);
                                                         showToast(`${t('settings.about.update_channel')}: ${t('settings.about.channel_stable')}`, 'info');
                                                     } catch (err) {
@@ -2307,7 +2394,7 @@ function Settings() {
                                                     }
                                                 }}
                                                 className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
-                                                    (formData.update_channel || 'stable') === 'stable'
+                                                    updateSettings.update_channel === 'stable'
                                                         ? 'bg-white dark:bg-base-100 text-blue-600 dark:text-blue-400 shadow-sm'
                                                         : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
                                                 }`}
@@ -2323,7 +2410,7 @@ function Settings() {
                                                                 update_channel: 'beta',
                                                             }
                                                         });
-                                                        setFormData(prev => ({ ...prev, update_channel: 'beta' }));
+                                                        setUpdateSettings(prev => ({ ...prev, update_channel: 'beta' }));
                                                         showToast(`${t('settings.about.update_channel')}: ${t('settings.about.channel_beta')}`, 'info');
                                                         handleCheckUpdate('beta');
                                                     } catch (err) {
@@ -2331,7 +2418,7 @@ function Settings() {
                                                     }
                                                 }}
                                                 className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all flex items-center gap-1 ${
-                                                    formData.update_channel === 'beta'
+                                                    updateSettings.update_channel === 'beta'
                                                         ? 'bg-white dark:bg-base-100 text-amber-600 dark:text-amber-400 shadow-sm'
                                                         : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
                                                 }`}
@@ -2341,7 +2428,7 @@ function Settings() {
                                             </button>
                                         </div>
                                     </div>
-                                    {formData.update_channel === 'beta' && (
+                                    {updateSettings.update_channel === 'beta' && (
                                         <p className="text-[11px] text-amber-600/90 dark:text-amber-400/90">
                                             {t('settings.about.channel_beta_hint')}
                                         </p>
