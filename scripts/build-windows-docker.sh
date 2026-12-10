@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# 使用 Docker 容器一键打包 Windows x64 可安装 .exe (NSIS Installer) —— 默认全链路国内高速镜像源
-# 宿主机无需安装 Homebrew / Rust / LLVM / NSIS，只需安装并启动 Docker Desktop（或 OrbStack）
+# 使用 Docker 容器一键极速打包 Windows x64 可安装 .exe (NSIS Installer)
+# 特性：全链路国内源 + 本地编译环境镜像固化（免重复 apt-get）+ 极速并行编译模式 (FAST_BUILD=1)
 # 用法：
 #   bash scripts/build-windows-docker.sh
-#   USE_MIRROR=false bash scripts/build-windows-docker.sh   # 如在海外环境可关闭国内源
+#   FAST_BUILD=0 bash scripts/build-windows-docker.sh       # 如需极限体积优化 (慢 2~3 倍)
+#   REBUILD_IMAGE=1 bash scripts/build-windows-docker.sh    # 强制重建基础编译镜像
 
 set -eo pipefail
 
@@ -11,7 +12,6 @@ SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SO
 REPO_ROOT="$(cd "$(dirname "${SCRIPT_PATH}")/.." && pwd)"
 cd "${REPO_ROOT}"
 
-# 自动补齐 macOS 常见 Docker CLI 路径
 for ddir in \
   "/usr/local/bin" \
   "/opt/homebrew/bin" \
@@ -25,13 +25,22 @@ do
 done
 
 if ! command -v docker >/dev/null 2>&1; then
-  echo "错误: 未检测到 docker 命令。请先在 Mac 上安装并启动 Docker Desktop (https://www.docker.com/products/docker-desktop/) 或 OrbStack。" >&2
+  echo "错误: 未检测到 docker 命令。请先在 Mac 上安装并启动 Docker Desktop 或 OrbStack。" >&2
   exit 1
 fi
 
 if ! docker info >/dev/null 2>&1; then
   echo "错误: Docker 守护进程未运行，请先打开 Docker Desktop 或 OrbStack 应用，等待启动完成后重试。" >&2
   exit 1
+fi
+
+# 检查 Docker 虚拟机分配的 CPU 与内存，避免默认 2 核/2GB 导致编译极慢
+DOCKER_CPUS="$(docker info --format '{{.NCPU}}' 2>/dev/null || echo 0)"
+DOCKER_MEM_BYTES="$(docker info --format '{{.MemTotal}}' 2>/dev/null || echo 0)"
+DOCKER_MEM_GB="$(( DOCKER_MEM_BYTES / 1024 / 1024 / 1024 ))"
+echo "==> 当前 Docker 可用资源: ${DOCKER_CPUS} 核 CPU / 约 ${DOCKER_MEM_GB} GB 内存"
+if [ "${DOCKER_CPUS}" -gt 0 ] && [ "${DOCKER_CPUS}" -lt 4 ]; then
+  echo "⚠️ 提示: Docker 当前仅分配了 ${DOCKER_CPUS} 核 CPU，建议在 Docker Desktop -> Settings -> Resources 将 CPU 调至 6~8 核、Memory 调至 6~8 GB，编译速度可快 3 倍以上！"
 fi
 
 OUT_DIR="${REPO_ROOT}/dist-windows"
@@ -42,17 +51,134 @@ if [ -n "${DOCKER_PLATFORM:-}" ]; then
   PLATFORM_ARGS="--platform=${DOCKER_PLATFORM}"
 fi
 
-# 默认启用全链路中国镜像源（Debian APT 阿里云/中科大/清华 + npmmirror + rsproxy + 阿里云/清华 PyPI + goproxy.cn）
 USE_MIRROR_VAL="${USE_MIRROR:-true}"
+FAST_BUILD_VAL="${FAST_BUILD:-1}"
+BUILDER_IMAGE="ag-win-cross-builder:trixie-cn-v1"
 
-# 若宿主机终端配置了本地代理 (127.0.0.1 / localhost)，转换为容器可访问的 host.docker.internal 供海外地址（如 GitHub）备用
 RAW_HOST_PROXY="${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}"
 DOCKER_HOST_PROXY=""
 if [ -n "${RAW_HOST_PROXY}" ]; then
   DOCKER_HOST_PROXY="$(printf '%s' "${RAW_HOST_PROXY}" | sed -e 's#127\.0\.0\.1#host.docker.internal#g' -e 's#localhost#host.docker.internal#g')"
 fi
 
-echo "==> [阶段 1/2] 在 Node 20 容器中准备前端依赖并构建前端静态资源 (dist/)..."
+# ============================================================================
+# 阶段 0: 固化可复用的本地交叉编译镜像（只装一次 apt / rustup / cargo-xwin，后续 0 秒启动）
+# ============================================================================
+if [ "${REBUILD_IMAGE:-0}" = "1" ] || ! docker image inspect "${BUILDER_IMAGE}" >/dev/null 2>&1; then
+  echo "==> [初始化] 首次构建并固化本地交叉编译环境镜像 (${BUILDER_IMAGE})，后续打包将直接秒启动无需重复安装..."
+  TEMP_CONTAINER="ag_win_builder_init_$$"
+  docker rm -f "${TEMP_CONTAINER}" >/dev/null 2>&1 || true
+
+  docker run \
+    --name "${TEMP_CONTAINER}" \
+    ${PLATFORM_ARGS} \
+    --add-host=host.docker.internal:host-gateway \
+    -e "USE_MIRROR=${USE_MIRROR_VAL}" \
+    -e "CANDIDATE_PROXY=${DOCKER_HOST_PROXY}" \
+    -v "ag_win_apt_cache:/var/cache/apt/archives" \
+    rust:1-trixie \
+    bash -ec '
+      if [ -n "${CANDIDATE_PROXY:-}" ]; then
+        export HTTP_PROXY="${CANDIDATE_PROXY}"
+        export HTTPS_PROXY="${CANDIDATE_PROXY}"
+        export http_proxy="${CANDIDATE_PROXY}"
+        export https_proxy="${CANDIDATE_PROXY}"
+        export NO_PROXY="localhost,127.0.0.1,rsproxy.cn,npmmirror.com,aliyun.com,mirrors.aliyun.com,ustc.edu.cn,mirrors.ustc.edu.cn,tsinghua.edu.cn,pypi.tuna.tsinghua.edu.cn,mirrors.tuna.tsinghua.edu.cn,goproxy.cn"
+        export no_proxy="${NO_PROXY}"
+      fi
+
+      rm -f /etc/apt/apt.conf.d/docker-clean
+      cat > /etc/apt/apt.conf.d/99-mirror-retries <<EOF
+Acquire::Retries "5";
+Acquire::http::Timeout "25";
+Acquire::https::Timeout "25";
+Acquire::ForceIPv4 "true";
+EOF
+
+      apply_debian_mirror() {
+        local mirror_host="$1"
+        echo "    切换 Debian Trixie APT 软件源为: https://${mirror_host}/debian ..."
+        if [ -f /etc/apt/sources.list.d/debian.sources ]; then
+          cat > /etc/apt/sources.list.d/debian.sources <<EOF
+Types: deb
+URIs: https://${mirror_host}/debian
+Suites: trixie trixie-updates
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: https://${mirror_host}/debian-security
+Suites: trixie-security
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+EOF
+        fi
+        if [ -f /etc/apt/sources.list ]; then
+          sed -i \
+            -e "s|http://deb.debian.org/debian|https://${mirror_host}/debian|g" \
+            -e "s|https://deb.debian.org/debian|https://${mirror_host}/debian|g" \
+            -e "s|http://security.debian.org/debian-security|https://${mirror_host}/debian-security|g" \
+            -e "s|https://security.debian.org/debian-security|https://${mirror_host}/debian-security|g" \
+            /etc/apt/sources.list
+        fi
+      }
+
+      if [ "${USE_MIRROR}" != "false" ] && [ "${USE_MIRROR}" != "0" ]; then
+        export RUSTUP_DIST_SERVER="https://rsproxy.cn"
+        export RUSTUP_UPDATE_ROOT="https://rsproxy.cn/rustup"
+        APT_UPDATED=0
+        for mhost in "mirrors.aliyun.com" "mirrors.ustc.edu.cn" "mirrors.tuna.tsinghua.edu.cn"; do
+          apply_debian_mirror "${mhost}"
+          if apt-get update; then
+            APT_UPDATED=1
+            break
+          fi
+        done
+        if [ "${APT_UPDATED}" -eq 0 ]; then
+          echo "错误: 国内 Debian 镜像源均无法连接" >&2
+          exit 1
+        fi
+      else
+        apt-get update
+      fi
+
+      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates curl wget git unzip 7zip pkg-config build-essential \
+        python3 python3-pip perl cmake ninja-build nasm golang-go clang lld llvm libclang-dev nodejs nsis
+
+      if [ -d /usr/share/nsis/Include/Win ]; then
+        (
+          cd /usr/share/nsis/Include/Win
+          [ -f Propkey.nsh ] && [ ! -f PropKey.nsh ] && ln -s Propkey.nsh PropKey.nsh || true
+          [ -f PropKey.nsh ] && [ ! -f Propkey.nsh ] && ln -s PropKey.nsh Propkey.nsh || true
+        )
+      fi
+
+      rustup target add x86_64-pc-windows-msvc
+
+      INSTALLED_XWIN=0
+      if [ "${USE_MIRROR}" != "false" ] && [ "${USE_MIRROR}" != "0" ]; then
+        for pypi_url in "https://mirrors.aliyun.com/pypi/simple/" "https://pypi.tuna.tsinghua.edu.cn/simple"; do
+          if pip3 install --break-system-packages --no-cache-dir -i "${pypi_url}" cargo-xwin; then
+            INSTALLED_XWIN=1
+            break
+          fi
+        done
+      fi
+      if [ "${INSTALLED_XWIN}" -eq 0 ]; then
+        pip3 install --break-system-packages --no-cache-dir cargo-xwin
+      fi
+    '
+
+  docker commit "${TEMP_CONTAINER}" "${BUILDER_IMAGE}" >/dev/null
+  docker rm -f "${TEMP_CONTAINER}" >/dev/null 2>&1 || true
+  echo "==> 本地交叉编译镜像 ${BUILDER_IMAGE} 已固化完成！"
+fi
+
+# ============================================================================
+# 阶段 1/2: 构建前端静态产物 (dist/)
+# ============================================================================
+echo "==> [阶段 1/2] 构建前端静态资源 (dist/)..."
 docker run --rm \
   ${PLATFORM_ARGS} \
   --add-host=host.docker.internal:host-gateway \
@@ -67,7 +193,6 @@ docker run --rm \
       npm config set registry https://registry.npmmirror.com
     fi
     if [ ! -x "./node_modules/.bin/tauri" ] || [ ! -x "./node_modules/.bin/vite" ]; then
-      echo "    正在通过国内镜像 (registry.npmmirror.com) 安装前端依赖..."
       npm install --legacy-peer-deps --no-audit --no-fund
     else
       echo "    已命中 node_modules 缓存卷，跳过 npm install。"
@@ -75,11 +200,15 @@ docker run --rm \
     npm run build
   '
 
-echo "==> [阶段 2/2] 在 Rust (Debian Trixie) 交叉编译容器中构建 Windows x64 NSIS 安装包 (.exe)..."
+# ============================================================================
+# 阶段 2/2: 极速交叉编译 Windows x64 NSIS 安装包 (.exe)
+# ============================================================================
+echo "==> [阶段 2/2] 使用固化镜像极速编译 Windows x64 NSIS 安装包 (.exe)..."
 docker run --rm \
   ${PLATFORM_ARGS} \
   --add-host=host.docker.internal:host-gateway \
   -e "USE_MIRROR=${USE_MIRROR_VAL}" \
+  -e "FAST_BUILD=${FAST_BUILD_VAL}" \
   -e "CANDIDATE_PROXY=${DOCKER_HOST_PROXY}" \
   -e "TAURI_SIGNING_PRIVATE_KEY=${TAURI_SIGNING_PRIVATE_KEY:-}" \
   -e "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" \
@@ -90,9 +219,9 @@ docker run --rm \
   -e "CARGO_NET_RETRY=5" \
   -e "CMAKE_GENERATOR=Ninja" \
   -e "XWIN_ARCH=x86_64" \
+  -e "XWIN_CACHE_DIR=/root/.cache/cargo-xwin/xwin" \
   -e "_CL_=-Wno-error" \
   -v "${REPO_ROOT}:/workspace" \
-  -v "ag_win_apt_cache:/var/cache/apt/archives" \
   -v "ag_win_node_modules:/workspace/node_modules" \
   -v "ag_win_cargo_registry:/usr/local/cargo/registry" \
   -v "ag_win_cargo_git:/usr/local/cargo/git" \
@@ -100,62 +229,18 @@ docker run --rm \
   -v "ag_win_tauri_cache:/root/.cache/tauri" \
   -v "ag_win_target_cache:/cache/target-win" \
   -w /workspace \
-  rust:1-trixie \
+  "${BUILDER_IMAGE}" \
   bash -ec '
-    # 若宿主机传入了可用代理则仅用于海外域名，所有国内镜像域名强制走本机直连
     if [ -n "${CANDIDATE_PROXY:-}" ]; then
       export HTTP_PROXY="${CANDIDATE_PROXY}"
       export HTTPS_PROXY="${CANDIDATE_PROXY}"
       export http_proxy="${CANDIDATE_PROXY}"
       export https_proxy="${CANDIDATE_PROXY}"
-      export NO_PROXY="localhost,127.0.0.1,rsproxy.cn,npmmirror.com,aliyun.com,mirrors.aliyun.com,ustc.edu.cn,mirrors.ustc.edu.cn,tsinghua.edu.cn,pypi.tuna.tsinghua.edu.cn,mirrors.tuna.tsinghua.edu.cn,goproxy.cn"
+      export NO_PROXY="localhost,127.0.0.1,rsproxy.cn,npmmirror.com,aliyun.com,mirrors.aliyun.com,ustc.edu.cn,mirrors.ustc.edu.cn,tsinghua.edu.cn,pypi.tuna.tsinghua.edu.cn,mirrors.tuna.tsinghua.edu.cn,goproxy.cn,microsoft.com,visualstudio.microsoft.com,aka.ms"
       export no_proxy="${NO_PROXY}"
     fi
 
-    # 保留 /var/cache/apt/archives 缓存卷中的 .deb 包，避免重复下载大体积组件 (如 libllvm19)
-    rm -f /etc/apt/apt.conf.d/docker-clean
-    cat > /etc/apt/apt.conf.d/99-mirror-retries <<EOF
-Acquire::Retries "5";
-Acquire::http::Timeout "25";
-Acquire::https::Timeout "25";
-Acquire::ForceIPv4 "true";
-EOF
-
-    NEED_MIRROR="true"
-    if [ "${USE_MIRROR}" = "false" ] || [ "${USE_MIRROR}" = "0" ]; then
-      NEED_MIRROR="false"
-    fi
-
-    apply_debian_mirror() {
-      local mirror_host="$1"
-      echo "    切换 Debian Trixie APT 软件源为: https://${mirror_host}/debian ..."
-      if [ -f /etc/apt/sources.list.d/debian.sources ]; then
-        cat > /etc/apt/sources.list.d/debian.sources <<EOF
-Types: deb
-URIs: https://${mirror_host}/debian
-Suites: trixie trixie-updates
-Components: main contrib non-free non-free-firmware
-Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
-
-Types: deb
-URIs: https://${mirror_host}/debian-security
-Suites: trixie-security
-Components: main contrib non-free non-free-firmware
-Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
-EOF
-      fi
-      if [ -f /etc/apt/sources.list ]; then
-        sed -i \
-          -e "s|http://deb.debian.org/debian|https://${mirror_host}/debian|g" \
-          -e "s|https://deb.debian.org/debian|https://${mirror_host}/debian|g" \
-          -e "s|http://security.debian.org/debian-security|https://${mirror_host}/debian-security|g" \
-          -e "s|https://security.debian.org/debian-security|https://${mirror_host}/debian-security|g" \
-          /etc/apt/sources.list
-      fi
-    }
-
-    if [ "${NEED_MIRROR}" = "true" ]; then
-      echo "==> [1/4] 启用全链路中国高速镜像源 (阿里云/中科大 APT + rsproxy.cn + 国内 PyPI + goproxy.cn)..."
+    if [ "${USE_MIRROR}" != "false" ] && [ "${USE_MIRROR}" != "0" ]; then
       mkdir -p /root/.cargo
       cat > /root/.cargo/config.toml <<EOF
 [source.crates-io]
@@ -179,90 +264,39 @@ multiplexing = false
 low-speed-limit = 1
 timeout = 180
 EOF
-      export RUSTUP_DIST_SERVER="https://rsproxy.cn"
-      export RUSTUP_UPDATE_ROOT="https://rsproxy.cn/rustup"
       export GOPROXY="https://goproxy.cn,direct"
-
-      # 优先使用阿里云 BGP 镜像，若网络异常自动依次回退中科大、清华源
-      APT_UPDATED=0
-      for mhost in "mirrors.aliyun.com" "mirrors.ustc.edu.cn" "mirrors.tuna.tsinghua.edu.cn"; do
-        apply_debian_mirror "${mhost}"
-        if apt-get update; then
-          APT_UPDATED=1
-          break
-        fi
-        echo "    警告: ${mhost} 索引更新失败，尝试下一个国内镜像源..."
-      done
-      if [ "${APT_UPDATED}" -eq 0 ]; then
-        echo "错误: 所有国内 Debian 镜像源均无法连接，请检查 Docker 网络设置。" >&2
-        exit 1
-      fi
-    else
-      echo "==> [1/4] 使用默认官方源执行 apt-get update..."
-      apt-get update
     fi
 
-    echo "==> [2/4] 安装交叉编译系统组件 (Clang/LLD/LLVM, CMake, Ninja, NASM, Go, pip3, NSIS 3.11)..."
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates curl wget git unzip 7zip pkg-config build-essential \
-      python3 python3-pip perl cmake ninja-build nasm golang-go clang lld llvm libclang-dev nodejs nsis
-
-    if [ -d /usr/share/nsis/Include/Win ]; then
-      (
-        cd /usr/share/nsis/Include/Win
-        [ -f Propkey.nsh ] && [ ! -f PropKey.nsh ] && ln -s Propkey.nsh PropKey.nsh || true
-        [ -f PropKey.nsh ] && [ ! -f Propkey.nsh ] && ln -s PropKey.nsh Propkey.nsh || true
-      )
+    NSIS_COMPRESSION="lzma"
+    if [ "${FAST_BUILD}" = "1" ] || [ "${FAST_BUILD}" = "true" ]; then
+      echo "==> 已开启极速编译模式 (FAST_BUILD=1: 并行 Codegen + 增量缓存 + 仅编译桌面主程序 + 快速 zlib 打包)..."
+      export CARGO_PROFILE_RELEASE_OPT_LEVEL=2
+      export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256
+      export CARGO_PROFILE_RELEASE_LTO=false
+      export CARGO_PROFILE_RELEASE_INCREMENTAL=true
+      export CARGO_PROFILE_RELEASE_DEBUG=0
+      export CARGO_PROFILE_RELEASE_STRIP=none
+      NSIS_COMPRESSION="zlib"
     fi
 
-    echo "==> [3/4] 准备 Rust Windows 目标 (x86_64-pc-windows-msvc) 与预编译 cargo-xwin..."
-    rustup target add x86_64-pc-windows-msvc
-
-    if [ -x /cache/target-win/bin/cargo-xwin ]; then
-      ln -sf /cache/target-win/bin/cargo-xwin /usr/local/bin/cargo-xwin
-    else
-      INSTALLED_XWIN=0
-      if [ "${NEED_MIRROR}" = "true" ]; then
-        for pypi_url in \
-          "https://mirrors.aliyun.com/pypi/simple/" \
-          "https://pypi.tuna.tsinghua.edu.cn/simple"
-        do
-          echo "    正在通过国内 PyPI 镜像 (${pypi_url}) 安装预编译 cargo-xwin..."
-          if pip3 install --break-system-packages --no-cache-dir -i "${pypi_url}" cargo-xwin; then
-            INSTALLED_XWIN=1
-            break
-          fi
-        done
-      else
-        if pip3 install --break-system-packages --no-cache-dir cargo-xwin; then
-          INSTALLED_XWIN=1
-        fi
-      fi
-
-      mkdir -p /cache/target-win/bin
-      if [ "${INSTALLED_XWIN}" -eq 1 ]; then
-        XWIN_BIN="$(command -v cargo-xwin)"
-        cp -f "${XWIN_BIN}" /cache/target-win/bin/cargo-xwin
-      else
-        cargo install --locked cargo-xwin
-        cp -f /usr/local/cargo/bin/cargo-xwin /cache/target-win/bin/cargo-xwin
-      fi
+    if [ ! -d "/root/.cache/cargo-xwin/xwin/splat" ]; then
+      echo "==> 首次下载并解压 Windows MSVC SDK 头文件与库（缓存后下次无需再下）..."
+      cargo xwin cache --xwin-arch x86_64 --xwin-cache-dir /root/.cache/cargo-xwin/xwin
     fi
 
-    echo "==> [4/4] 开始交叉编译 Tauri Windows NSIS 安装包 (.exe)..."
+    echo "==> 开始编译桌面主程序 (antigravity-tools) 并封装 NSIS 安装包..."
     if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-      ./node_modules/.bin/tauri build \
-        --runner cargo-xwin \
-        --target x86_64-pc-windows-msvc \
-        --bundles nsis \
-        --config '\''{"build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}'\''
+      TAURI_CONF_OVERRIDE="{\"build\":{\"beforeBuildCommand\":\"\"},\"bundle\":{\"createUpdaterArtifacts\":false,\"windows\":{\"nsis\":{\"compression\":\"${NSIS_COMPRESSION}\"}}}}"
     else
-      ./node_modules/.bin/tauri build \
-        --runner cargo-xwin \
-        --target x86_64-pc-windows-msvc \
-        --bundles nsis \
-        --config '\''{"build":{"beforeBuildCommand":""}}'\''
+      TAURI_CONF_OVERRIDE="{\"build\":{\"beforeBuildCommand\":\"\"},\"bundle\":{\"windows\":{\"nsis\":{\"compression\":\"${NSIS_COMPRESSION}\"}}}}"
     fi
+
+    ./node_modules/.bin/tauri build \
+      --runner cargo-xwin \
+      --target x86_64-pc-windows-msvc \
+      --bundles nsis \
+      --config "${TAURI_CONF_OVERRIDE}" \
+      -- --bin antigravity-tools
 
     FOUND=0
     for exe in \
