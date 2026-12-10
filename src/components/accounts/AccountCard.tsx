@@ -22,6 +22,8 @@ import { parseTags } from '../../utils/tagUtils';
 import { isFlagshipModel } from '../../utils/modelCategory';
 import AccountActionsModal from './AccountActionsModal';
 import SelectionCheckbox from './SelectionCheckbox';
+import SupplierStatusBadge from './SupplierStatusBadge';
+import AntigravityAccessBadge from './AntigravityAccessBadge';
 
 interface AccountCardProps {
     account: Account;
@@ -278,6 +280,8 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                                 size="sm"
                                 onRelease={handleReleaseJail}
                             />
+                            <AntigravityAccessBadge access={account.antigravity_access} size="sm" />
+                            <SupplierStatusBadge info={account.supplier_info} size="sm" />
                             {account.model_access && account.model_access.mode !== 'all' && (
                                 <span
                                     className={`px-1.5 py-0.5 rounded-md text-[9px] font-bold flex items-center gap-1 shadow-sm border ${

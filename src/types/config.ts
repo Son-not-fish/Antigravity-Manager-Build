@@ -368,8 +368,15 @@ export interface ClassicAutoSwitchConfig {
     monitored_models: string[];
 }
 
+export interface SupplierConfig {
+    base_url: string;
+    api_key: string;
+    on_conflict: 'update' | 'skip' | string;
+}
+
 export interface AppConfig {
     config_revision?: number;
+    supplier?: SupplierConfig;
     language: string;
     theme: string;
     auto_refresh: boolean;

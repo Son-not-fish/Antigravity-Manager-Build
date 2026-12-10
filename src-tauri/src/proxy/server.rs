@@ -315,6 +315,10 @@ struct AccountResponse {
     qos_status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     qos_reset_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    supplier_info: Option<crate::models::SupplierAccountInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    antigravity_access: Option<crate::models::AntigravityAccessInfo>,
 }
 
 #[derive(Serialize)]
@@ -436,6 +440,8 @@ fn to_account_response(
         ban_appeal_url: account.ban_appeal_url.clone(),
         qos_status: account.qos_status.clone(),
         qos_reset_seconds: account.qos_reset_seconds,
+        supplier_info: account.supplier_info.clone(),
+        antigravity_access: account.antigravity_access.clone(),
     }
 }
 
@@ -1026,6 +1032,30 @@ impl AxumServer {
             )
             .route("/accounts/bulk-delete", post(admin_delete_accounts))
             .route("/accounts/batch-import", post(admin_batch_import_accounts))
+            .route(
+                "/supplier/config",
+                get(admin_get_supplier_config).post(admin_save_supplier_config),
+            )
+            .route(
+                "/accounts/supplier/upload",
+                post(admin_batch_upload_supplier_accounts),
+            )
+            .route(
+                "/accounts/supplier/check",
+                post(admin_check_supplier_accounts),
+            )
+            .route(
+                "/accounts/supplier/usage",
+                post(admin_query_supplier_account_usage),
+            )
+            .route(
+                "/accounts/:accountId/supplier-usage",
+                get(admin_get_supplier_account_usage_by_path),
+            )
+            .route(
+                "/accounts/antigravity-access/check",
+                post(admin_check_antigravity_access),
+            )
             .route("/accounts/export", post(admin_export_accounts))
             .route("/accounts/reorder", post(admin_reorder_accounts))
             .route("/accounts/:accountId/quota", get(admin_fetch_account_quota))
@@ -1810,6 +1840,8 @@ async fn admin_list_accounts(
                 last_used: acc.last_used,
                 qos_status,
                 qos_reset_seconds,
+                supplier_info: acc.supplier_info,
+                antigravity_access: acc.antigravity_access,
             }
         })
         .collect();
@@ -1925,6 +1957,8 @@ async fn admin_get_current_account(
                 last_used: acc.last_used,
                 qos_status,
                 qos_reset_seconds,
+                supplier_info: acc.supplier_info,
+                antigravity_access: acc.antigravity_access,
             }
         })
     } else {
@@ -4044,6 +4078,110 @@ async fn admin_batch_import_accounts(
     }
 
     Ok((StatusCode::OK, Json(result)))
+}
+
+async fn admin_get_supplier_config(
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let cfg = crate::modules::supplier::get_effective_supplier_config().map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponse { error: e }),
+        )
+    })?;
+    Ok((StatusCode::OK, Json(cfg)))
+}
+
+async fn admin_save_supplier_config(
+    Json(payload): Json<crate::modules::supplier::SupplierConfigPatch>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let cfg = crate::modules::supplier::save_supplier_config(payload)
+        .await
+        .map_err(|e| (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse { error: e }),
+        ))?;
+    Ok((StatusCode::OK, Json(cfg)))
+}
+
+async fn admin_batch_upload_supplier_accounts(
+    Json(payload): Json<crate::modules::supplier::BatchUploadSupplierRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let res = crate::modules::supplier::batch_upload_supplier_accounts_logic(None, payload)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse { error: e }),
+            )
+        })?;
+    Ok((StatusCode::OK, Json(res)))
+}
+
+async fn admin_check_supplier_accounts(
+    Json(payload): Json<crate::modules::supplier::CheckSupplierRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let res = crate::modules::supplier::check_supplier_accounts_logic(None, payload)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse { error: e }),
+            )
+        })?;
+    Ok((StatusCode::OK, Json(res)))
+}
+
+async fn admin_query_supplier_account_usage(
+    Json(payload): Json<crate::modules::supplier::QuerySupplierUsageRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let res = crate::modules::supplier::query_supplier_account_usage_logic(None, payload)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ErrorResponse { error: e }),
+            )
+        })?;
+    Ok((StatusCode::OK, Json(res)))
+}
+
+#[derive(Deserialize, Default)]
+struct SupplierUsagePathQuery {
+    #[serde(default)]
+    range: Option<String>,
+}
+
+async fn admin_get_supplier_account_usage_by_path(
+    axum::extract::Path(account_id): axum::extract::Path<String>,
+    axum::extract::Query(q): axum::extract::Query<SupplierUsagePathQuery>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let res = crate::modules::supplier::query_supplier_account_usage_logic(
+        None,
+        crate::modules::supplier::QuerySupplierUsageRequest {
+            account_id,
+            range: q.range,
+            base_url: None,
+            api_key: None,
+        },
+    )
+    .await
+    .map_err(|e| (
+        StatusCode::BAD_REQUEST,
+        Json(ErrorResponse { error: e }),
+    ))?;
+    Ok((StatusCode::OK, Json(res)))
+}
+
+async fn admin_check_antigravity_access(
+    Json(payload): Json<crate::modules::antigravity_access::CheckAntigravityAccessRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    let res = crate::modules::antigravity_access::check_antigravity_access_logic(None, payload)
+        .await
+        .map_err(|e| (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse { error: e }),
+        ))?;
+    Ok((StatusCode::OK, Json(res)))
 }
 
 #[derive(Deserialize)]

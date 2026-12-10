@@ -2005,6 +2005,50 @@ pub async fn query_transit_info(url: String, key: String) -> Result<String, Stri
     }
 }
 
+#[tauri::command]
+pub async fn get_supplier_config() -> Result<crate::models::SupplierConfig, String> {
+    crate::modules::supplier::get_effective_supplier_config()
+}
+
+#[tauri::command]
+pub async fn save_supplier_config(
+    request: crate::modules::supplier::SupplierConfigPatch,
+) -> Result<crate::models::SupplierConfig, String> {
+    crate::modules::supplier::save_supplier_config(request).await
+}
+
+#[tauri::command]
+pub async fn batch_upload_supplier_accounts(
+    app: tauri::AppHandle,
+    request: crate::modules::supplier::BatchUploadSupplierRequest,
+) -> Result<crate::modules::supplier::SupplierUploadResult, String> {
+    crate::modules::supplier::batch_upload_supplier_accounts_logic(Some(&app), request).await
+}
+
+#[tauri::command]
+pub async fn check_supplier_accounts(
+    app: tauri::AppHandle,
+    request: crate::modules::supplier::CheckSupplierRequest,
+) -> Result<crate::modules::supplier::SupplierCheckResult, String> {
+    crate::modules::supplier::check_supplier_accounts_logic(Some(&app), request).await
+}
+
+#[tauri::command]
+pub async fn query_supplier_account_usage(
+    app: tauri::AppHandle,
+    request: crate::modules::supplier::QuerySupplierUsageRequest,
+) -> Result<crate::modules::supplier::SupplierSingleUsageResult, String> {
+    crate::modules::supplier::query_supplier_account_usage_logic(Some(&app), request).await
+}
+
+#[tauri::command]
+pub async fn check_antigravity_access(
+    app: tauri::AppHandle,
+    request: crate::modules::antigravity_access::CheckAntigravityAccessRequest,
+) -> Result<crate::modules::antigravity_access::AntigravityAccessCheckResult, String> {
+    crate::modules::antigravity_access::check_antigravity_access_logic(Some(&app), request).await
+}
+
 /// 优雅关闭网关服务并退出应用
 #[tauri::command]
 pub async fn exit_app(app: tauri::AppHandle) -> Result<(), String> {

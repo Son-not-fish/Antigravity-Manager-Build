@@ -72,6 +72,9 @@ pub struct AppConfig {
     /// 静默常驻模式：暂停所有后台自动联网探测与轮询，仅保留手动切号与手动刷新
     #[serde(default)]
     pub silent_mode: bool,
+    /// 台子（供号平台）接口配置
+    #[serde(default)]
+    pub supplier: SupplierConfig,
 }
 
 fn default_tray_click_action() -> String {
@@ -276,6 +279,43 @@ impl Default for CircuitBreakerConfig {
     }
 }
 
+pub const DEFAULT_SUPPLIER_BASE_URL: &str = "https://g01web.agentdata.vip/api/supplier";
+
+fn default_supplier_base_url() -> String {
+    DEFAULT_SUPPLIER_BASE_URL.to_string()
+}
+
+fn default_supplier_on_conflict() -> String {
+    "update".to_string()
+}
+
+/// 台子（供号平台）接口配置
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SupplierConfig {
+    #[serde(default = "default_supplier_base_url")]
+    pub base_url: String,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default = "default_supplier_on_conflict")]
+    pub on_conflict: String,
+}
+
+impl SupplierConfig {
+    pub fn new() -> Self {
+        Self {
+            base_url: default_supplier_base_url(),
+            api_key: String::new(),
+            on_conflict: default_supplier_on_conflict(),
+        }
+    }
+}
+
+impl Default for SupplierConfig {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AppConfig {
     pub fn new() -> Self {
         Self {
@@ -313,6 +353,7 @@ impl AppConfig {
             wsl_sync_enabled: false,
             wsl_custom_home: None,
             silent_mode: false,
+            supplier: SupplierConfig::default(),
         }
     }
 }

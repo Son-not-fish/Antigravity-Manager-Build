@@ -6,9 +6,12 @@ import {
   ArrowUpDown,
   BookCopy,
   Download,
+  Globe,
   LayoutGrid,
   List,
+  ListChecks,
   Search,
+  ShieldCheck,
   Sparkles,
   ToggleLeft,
   ToggleRight,
@@ -25,6 +28,8 @@ import DeviceFingerprintDialog from "../components/accounts/DeviceFingerprintDia
 import ModalDialog from "../components/common/ModalDialog";
 import Pagination from "../components/common/Pagination";
 import AccountErrorDialog from "../components/accounts/AccountErrorDialog";
+import SupplierModal, { type SupplierModalTab } from "../components/accounts/SupplierModal";
+import AntigravityAccessModal from "../components/accounts/AntigravityAccessModal";
 import { showToast } from "../components/common/ToastContainer";
 import { exportAccounts } from "../services/accountService";
 import { copyToClipboard } from "../utils/clipboard";
@@ -49,7 +54,7 @@ import { useTranslation } from "react-i18next";
 import { motion } from "framer-motion";
 import { useLocation } from "react-router-dom";
 
-type FilterType = "all" | "pro" | "plus" | "ultra" | "enterprise" | "free" | "abnormal";
+type FilterType = "all" | "pro" | "plus" | "ultra" | "enterprise" | "free" | "abnormal" | "uploaded" | "unuploaded" | "ag_eligible" | "ag_ineligible";
 type ViewMode = "list" | "grid";
 
 
@@ -148,7 +153,7 @@ function Accounts() {
   useEffect(() => {
     if (location.state && (location.state as any).filter) {
       const targetFilter = (location.state as any).filter as FilterType;
-      if (['all', 'pro', 'plus', 'ultra', 'enterprise', 'free', 'abnormal'].includes(targetFilter)) {
+      if (['all', 'pro', 'plus', 'ultra', 'enterprise', 'free', 'abnormal', 'uploaded', 'unuploaded', 'ag_eligible', 'ag_ineligible'].includes(targetFilter)) {
         setFilter(targetFilter);
       }
     }
@@ -158,6 +163,8 @@ function Accounts() {
   const [detailsAccount, setDetailsAccount] = useState<Account | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [isBatchDelete, setIsBatchDelete] = useState(false);
+  const [supplierModalTab, setSupplierModalTab] = useState<SupplierModalTab | null>(null);
+  const [isAccessModalOpen, setIsAccessModalOpen] = useState(false);
 
   const [isWarmupConfirmOpen, setIsWarmupConfirmOpen] = useState(false);
   const [warmupTargetAccountId, setWarmupTargetAccountId] = useState<string | null>(null);
@@ -357,6 +364,16 @@ function Accounts() {
     );
   }, [accounts, searchQuery]);
 
+  const hasAnySupplierStatus = useMemo(
+    () => accounts.some((a) => a.supplier_info !== undefined),
+    [accounts],
+  );
+
+  const hasAnyAccessStatus = useMemo(
+    () => accounts.some((a) => a.antigravity_access !== undefined),
+    [accounts],
+  );
+
   // 计算各筛选状态下的数量 (基于搜索结果)
   const filterCounts = useMemo(() => {
     return {
@@ -367,6 +384,12 @@ function Accounts() {
       enterprise: searchedAccounts.filter((a) => getAccountTier(a) === "enterprise").length,
       free: searchedAccounts.filter((a) => getAccountTier(a) === "free").length,
       abnormal: searchedAccounts.filter(isAccountAbnormal).length,
+      uploaded: searchedAccounts.filter((a) => Boolean(a.supplier_info?.uploaded)).length,
+      unuploaded: searchedAccounts.filter((a) => !a.supplier_info?.uploaded).length,
+      ag_eligible: searchedAccounts.filter((a) => Boolean(a.antigravity_access?.eligible)).length,
+      ag_ineligible: searchedAccounts.filter(
+        (a) => Boolean(a.antigravity_access && !a.antigravity_access.eligible && a.antigravity_access.status !== "unknown"),
+      ).length,
     };
   }, [searchedAccounts]);
 
@@ -374,6 +397,14 @@ function Accounts() {
   const filteredAccounts = useMemo(() => {
     if (filter === "all") return searchedAccounts;
     if (filter === "abnormal") return searchedAccounts.filter(isAccountAbnormal);
+    if (filter === "uploaded") return searchedAccounts.filter((a) => Boolean(a.supplier_info?.uploaded));
+    if (filter === "unuploaded") return searchedAccounts.filter((a) => !a.supplier_info?.uploaded);
+    if (filter === "ag_eligible") return searchedAccounts.filter((a) => Boolean(a.antigravity_access?.eligible));
+    if (filter === "ag_ineligible") {
+      return searchedAccounts.filter(
+        (a) => Boolean(a.antigravity_access && !a.antigravity_access.eligible && a.antigravity_access.status !== "unknown"),
+      );
+    }
     return searchedAccounts.filter((a) => getAccountTier(a) === filter);
   }, [searchedAccounts, filter]);
 
@@ -1200,6 +1231,100 @@ function Accounts() {
               {filterCounts.abnormal}
             </span>
           </button>
+
+          {/* 已上台 / 未上台 筛选 */}
+          {(hasAnySupplierStatus || filter === 'uploaded' || filter === 'unuploaded') && (
+            <>
+              <button
+                className={cn(
+                  "flex px-2 md:px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all items-center gap-1 whitespace-nowrap shrink-0",
+                  filter === 'uploaded'
+                    ? "bg-white dark:bg-base-100 text-cyan-600 dark:text-cyan-400 shadow-sm ring-1 ring-cyan-500/20"
+                    : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content hover:bg-white/40"
+                )}
+                onClick={() => setFilter('uploaded')}
+                title={`${t('accounts.supplier.filter_uploaded', '已上台')} (${filterCounts.uploaded})`}
+              >
+                <span className="hidden md:inline">{t('accounts.supplier.filter_uploaded', '已上台')}</span>
+                <span className={cn(
+                  "px-1.5 py-0.5 rounded-md text-[10px] font-bold transition-colors",
+                  filter === 'uploaded'
+                    ? "bg-cyan-100 dark:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300"
+                    : "bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400"
+                )}>
+                  {filterCounts.uploaded}
+                </span>
+              </button>
+
+              <button
+                className={cn(
+                  "flex px-2 md:px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all items-center gap-1 whitespace-nowrap shrink-0",
+                  filter === 'unuploaded'
+                    ? "bg-white dark:bg-base-100 text-amber-600 dark:text-amber-400 shadow-sm ring-1 ring-amber-500/20"
+                    : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content hover:bg-white/40"
+                )}
+                onClick={() => setFilter('unuploaded')}
+                title={`${t('accounts.supplier.filter_unuploaded', '未上台')} (${filterCounts.unuploaded})`}
+              >
+                <span className="hidden md:inline">{t('accounts.supplier.filter_unuploaded', '未上台')}</span>
+                <span className={cn(
+                  "px-1.5 py-0.5 rounded-md text-[10px] font-bold transition-colors",
+                  filter === 'unuploaded'
+                    ? "bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                    : "bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400"
+                )}>
+                  {filterCounts.unuploaded}
+                </span>
+              </button>
+            </>
+          )}
+
+          {/* 有反重力权限 / 无反重力权限 筛选 */}
+          {(hasAnyAccessStatus || filter === 'ag_eligible' || filter === 'ag_ineligible') && (
+            <>
+              <button
+                className={cn(
+                  "flex px-2 md:px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all items-center gap-1 whitespace-nowrap shrink-0",
+                  filter === 'ag_eligible'
+                    ? "bg-white dark:bg-base-100 text-emerald-600 dark:text-emerald-400 shadow-sm ring-1 ring-emerald-500/20"
+                    : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content hover:bg-white/40"
+                )}
+                onClick={() => setFilter('ag_eligible')}
+                title={`${t('accounts.access.filter_eligible', '有权限')} (${filterCounts.ag_eligible})`}
+              >
+                <span className="hidden md:inline">{t('accounts.access.filter_eligible', '有权限')}</span>
+                <span className={cn(
+                  "px-1.5 py-0.5 rounded-md text-[10px] font-bold transition-colors",
+                  filter === 'ag_eligible'
+                    ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                    : "bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400"
+                )}>
+                  {filterCounts.ag_eligible}
+                </span>
+              </button>
+
+              <button
+                className={cn(
+                  "flex px-2 md:px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all items-center gap-1 whitespace-nowrap shrink-0",
+                  filter === 'ag_ineligible'
+                    ? "bg-white dark:bg-base-100 text-rose-600 dark:text-rose-400 shadow-sm ring-1 ring-rose-500/20"
+                    : "text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-base-content hover:bg-white/40"
+                )}
+                onClick={() => setFilter('ag_ineligible')}
+                title={`${t('accounts.access.filter_ineligible', '无权限')} (${filterCounts.ag_ineligible})`}
+              >
+                <span className="hidden md:inline">{t('accounts.access.filter_ineligible', '无权限')}</span>
+                <span className={cn(
+                  "px-1.5 py-0.5 rounded-md text-[10px] font-bold transition-colors",
+                  filter === 'ag_ineligible'
+                    ? "bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300"
+                    : "bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400"
+                )}>
+                  {filterCounts.ag_ineligible}
+                </span>
+              </button>
+            </>
+          )}
         </div>
 
         <div className="flex-1 min-w-[8px]" />
@@ -1242,6 +1367,83 @@ function Accounts() {
                 : selectedIds.size > 0
                   ? t("accounts.warmup_selected", { count: selectedIds.size })
                   : t("accounts.warmup_all", "一键预热")}
+            </span>
+          </button>
+
+          <div className="w-px h-4 bg-gray-200 dark:bg-gray-700 self-center mx-0.5 shrink-0"></div>
+
+          {/* 检测反重力权限 */}
+          <button
+            type="button"
+            onClick={() => setIsAccessModalOpen(true)}
+            className="px-2.5 py-2 bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-300 text-xs font-semibold rounded-lg hover:bg-emerald-100/80 dark:hover:bg-emerald-900/40 transition-colors flex items-center gap-1.5 shadow-2xs"
+            title={
+              selectedIds.size > 0
+                ? t("accounts.access.btn_check_selected", {
+                    count: selectedIds.size,
+                    defaultValue: `检测权限 (${selectedIds.size})`,
+                  })
+                : t("accounts.access.btn_check", "检测反重力权限")
+            }
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">
+              {selectedIds.size > 0
+                ? t("accounts.access.btn_check_selected", {
+                    count: selectedIds.size,
+                    defaultValue: `检测权限 (${selectedIds.size})`,
+                  })
+                : t("accounts.access.btn_check", "检测反重力权限")}
+            </span>
+          </button>
+
+          {/* 批量上号 */}
+          <button
+            type="button"
+            onClick={() => setSupplierModalTab("upload")}
+            className="px-2.5 py-2 bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/50 text-blue-700 dark:text-blue-300 text-xs font-semibold rounded-lg hover:bg-blue-100/80 dark:hover:bg-blue-900/40 transition-colors flex items-center gap-1.5 shadow-2xs"
+            title={
+              selectedIds.size > 0
+                ? t("accounts.supplier.batch_upload_selected", {
+                    count: selectedIds.size,
+                    defaultValue: `批量上号 (${selectedIds.size})`,
+                  })
+                : t("accounts.supplier.batch_upload", "批量上号")
+            }
+          >
+            <Globe className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">
+              {selectedIds.size > 0
+                ? t("accounts.supplier.batch_upload_selected", {
+                    count: selectedIds.size,
+                    defaultValue: `批量上号 (${selectedIds.size})`,
+                  })
+                : t("accounts.supplier.batch_upload", "批量上号")}
+            </span>
+          </button>
+
+          {/* 检测上号情况 */}
+          <button
+            type="button"
+            onClick={() => setSupplierModalTab("check")}
+            className="px-2.5 py-2 bg-cyan-50/80 dark:bg-cyan-950/30 border border-cyan-200/80 dark:border-cyan-800/50 text-cyan-700 dark:text-cyan-300 text-xs font-semibold rounded-lg hover:bg-cyan-100/80 dark:hover:bg-cyan-900/40 transition-colors flex items-center gap-1.5 shadow-2xs"
+            title={
+              selectedIds.size > 0
+                ? t("accounts.supplier.check_status_selected", {
+                    count: selectedIds.size,
+                    defaultValue: `检测上号 (${selectedIds.size})`,
+                  })
+                : t("accounts.supplier.check_status", "检测上号情况")
+            }
+          >
+            <ListChecks className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">
+              {selectedIds.size > 0
+                ? t("accounts.supplier.check_status_selected", {
+                    count: selectedIds.size,
+                    defaultValue: `检测上号 (${selectedIds.size})`,
+                  })
+                : t("accounts.supplier.check_status", "检测上号情况")}
             </span>
           </button>
 
@@ -1304,6 +1506,62 @@ function Accounts() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setIsAccessModalOpen(true)}
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-2xs"
+              title={t("accounts.access.btn_check_selected", {
+                count: selectedIds.size,
+                defaultValue: `检测权限 (${selectedIds.size})`,
+              })}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>
+                {t("accounts.access.btn_check_selected", {
+                  count: selectedIds.size,
+                  defaultValue: `检测权限 (${selectedIds.size})`,
+                })}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSupplierModalTab("upload")}
+              className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-2xs"
+              title={t("accounts.supplier.batch_upload_selected", {
+                count: selectedIds.size,
+                defaultValue: `批量上号 (${selectedIds.size})`,
+              })}
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>
+                {t("accounts.supplier.batch_upload_selected", {
+                  count: selectedIds.size,
+                  defaultValue: `批量上号 (${selectedIds.size})`,
+                })}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSupplierModalTab("check")}
+              className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-base-100 border border-cyan-300 dark:border-cyan-700/60 hover:bg-cyan-50/70 dark:hover:bg-cyan-950/30 text-cyan-700 dark:text-cyan-300 text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-2xs"
+              title={t("accounts.supplier.check_status_selected", {
+                count: selectedIds.size,
+                defaultValue: `检测上号 (${selectedIds.size})`,
+              })}
+            >
+              <ListChecks className="w-3.5 h-3.5" />
+              <span>
+                {t("accounts.supplier.check_status_selected", {
+                  count: selectedIds.size,
+                  defaultValue: `检测上号 (${selectedIds.size})`,
+                })}
+              </span>
+            </button>
+
+            <div className="w-px h-4 bg-gray-200 dark:bg-white/10 mx-0.5" />
+
             <button
               type="button"
               onClick={() => handleBatchToggleProxy(true)}
@@ -1644,6 +1902,31 @@ function Accounts() {
           </div>
         </div>
       )}
+
+      {/* 台子批量上号 & 检测上号情况模态窗 */}
+      <SupplierModal
+        isOpen={supplierModalTab !== null}
+        initialTab={supplierModalTab || "upload"}
+        accounts={accounts}
+        selectedIds={selectedIds}
+        onClose={() => setSupplierModalTab(null)}
+        onRefreshAccounts={fetchAccounts}
+      />
+
+      {/* 反重力登录权限检测模态窗 */}
+      <AntigravityAccessModal
+        isOpen={isAccessModalOpen}
+        accounts={accounts}
+        selectedIds={selectedIds}
+        onClose={() => setIsAccessModalOpen(false)}
+        onRefreshAccounts={fetchAccounts}
+        onSelectAccountIds={(ids) => setSelectedIds(new Set(ids))}
+        onUploadEligibleToSupplier={(eligibleIds) => {
+          setSelectedIds(new Set(eligibleIds));
+          setIsAccessModalOpen(false);
+          setSupplierModalTab("upload");
+        }}
+      />
     </motion.div>
   );
 }

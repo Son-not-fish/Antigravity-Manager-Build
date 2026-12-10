@@ -851,6 +851,94 @@ pub struct Account {
     /// [NEW] 运行时 QoS 冷却剩余时间 (秒)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qos_reset_seconds: Option<u64>,
+    /// 台子（供号平台）上号状态快照
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supplier_info: Option<SupplierAccountInfo>,
+    /// 反重力（Antigravity）登录与使用权限检测快照
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub antigravity_access: Option<AntigravityAccessInfo>,
+}
+
+/// 台子（供号平台）上号状态与快照信息
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct SupplierAccountInfo {
+    /// 是否已确认上到台子
+    #[serde(default)]
+    pub uploaded: bool,
+    /// 台子端账号 ID（如 `ag-777daee2f2b7`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supplier_account_id: Option<String>,
+    /// 台子端账号状态（如 `active`、`error`、`disabled`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// 台子端套餐等级（如 `g1-pro-tier`、`g1-ultra-tier`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier_id: Option<String>,
+    /// 台子端项目 ID
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// 台子端是否可调度
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedulable: Option<bool>,
+    /// 台子端是否已禁用
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<bool>,
+    /// 台子端近 24 小时请求数
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requests_24h: Option<u64>,
+    /// 台子端近 24 小时错误数
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub errors_24h: Option<u64>,
+    /// 台子端近 24 小时限流数
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_limited_24h: Option<u64>,
+    /// 上号时间戳（Unix 秒）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uploaded_at: Option<i64>,
+    /// 最近一次检测上号状态时间戳（Unix 秒）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<i64>,
+    /// 最近一次上号或检测错误信息
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+}
+
+/// 反重力（Antigravity）登录与使用权限检测快照
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct AntigravityAccessInfo {
+    /// 是否具备反重力客户端正常登录与使用权限
+    #[serde(default)]
+    pub eligible: bool,
+    /// 规范化权限状态：
+    /// "eligible" | "needs_onboarding" | "validation_required" | "tos_banned"
+    /// | "age_restricted" | "region_restricted" | "workspace_restricted"
+    /// | "ineligible" | "token_invalid" | "unknown"
+    #[serde(default)]
+    pub status: String,
+    /// 上游原因码（如 INELIGIBLE_AGE / UNSUPPORTED_LOCATION / TOS_VIOLATION / INVALID_GRANT）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
+    /// 可读原因详情
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_message: Option<String>,
+    /// 识别到的档位 ID（如 g1-pro-tier / g1-ultra-tier / free-tier）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier_id: Option<String>,
+    /// 识别到的 cloudaicompanionProject
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// 触发人机/手机号验证时的验证 URL
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validation_url: Option<String>,
+    /// 触发 TOS 封禁时的申诉 URL
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appeal_url: Option<String>,
+    /// 是否已通过数据面 v1internal:generateContent 真实推理探针核验
+    #[serde(default)]
+    pub data_plane_verified: bool,
+    /// 检测时间戳（Unix 秒）
+    #[serde(default)]
+    pub checked_at: i64,
 }
 
 impl Account {
@@ -894,6 +982,8 @@ impl Account {
             custom_label: None,
             qos_status: None,
             qos_reset_seconds: None,
+            supplier_info: None,
+            antigravity_access: None,
         }
     }
 

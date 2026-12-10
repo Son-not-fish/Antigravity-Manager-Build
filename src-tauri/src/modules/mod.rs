@@ -1,5 +1,6 @@
 pub mod account;
 pub mod account_service;
+pub mod antigravity_access;
 pub mod auto_refresh;
 pub mod auto_switch;
 pub mod cache;
@@ -26,6 +27,7 @@ pub mod scheduler;
 pub mod security_db;
 pub mod startup_quiet;
 pub mod startup_refresh;
+pub mod supplier;
 pub mod token_stats;
 pub mod tray;
 pub mod update_checker;

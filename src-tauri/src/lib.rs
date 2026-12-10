@@ -1154,6 +1154,12 @@ pub fn run() {
             commands::user_token::get_user_token_stats,
             commands::user_token::get_user_tokens_ranking,
             commands::query_transit_info,
+            commands::get_supplier_config,
+            commands::save_supplier_config,
+            commands::batch_upload_supplier_accounts,
+            commands::check_supplier_accounts,
+            commands::query_supplier_account_usage,
+            commands::check_antigravity_access,
             // Patch commands
             commands::patch_agy_binary,
             commands::list_claude_installations,

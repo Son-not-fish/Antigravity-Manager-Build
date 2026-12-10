@@ -7,6 +7,8 @@ import { formatCompactDuration, getLiveLimitForModel, getLiveLimitState } from '
 import { getModelProtectionKey, findQuotaModel, findImageQuotaModel } from '../../config/modelConfig';
 import { QoSStatusBadge } from './QoSStatusBadge';
 import SelectionCheckbox from './SelectionCheckbox';
+import SupplierStatusBadge from './SupplierStatusBadge';
+import AntigravityAccessBadge from './AntigravityAccessBadge';
 
 interface AccountRowProps {
     account: Account;
@@ -143,6 +145,8 @@ function AccountRow({ account, selected, onSelect, isCurrent, isRefreshing, isSw
                         )}
 
                         <QoSStatusBadge status={account.qos_status} size="md" />
+                        <AntigravityAccessBadge access={account.antigravity_access} size="md" />
+                        <SupplierStatusBadge info={account.supplier_info} size="md" />
 
                         {account.model_access && account.model_access.mode !== 'all' && (
                             <span

@@ -529,6 +529,7 @@ pub fn save_generic_app_config(mut incoming: AppConfig) -> Result<AppConfig, Str
         incoming.proxy.security_monitor = disk.proxy.security_monitor;
         incoming.proxy.image_scheduler = disk.proxy.image_scheduler;
         incoming.proxy.proxy_pool.account_bindings = disk.proxy.proxy_pool.account_bindings;
+        incoming.supplier = disk.supplier;
     }
 
     save_app_config_unlocked(&mut incoming)?;
@@ -684,6 +685,7 @@ mod tests {
             .proxy_pool
             .account_bindings
             .insert("acc-1".to_string(), "proxy-a".to_string());
+        on_disk.supplier.api_key = "yfp_authoritative_test_token".to_string();
         save_app_config(&on_disk).expect("seed disk config");
 
         // 2. Simulate a stale frontend AppConfig snapshot attempting to save an unrelated theme edit
@@ -694,6 +696,7 @@ mod tests {
         stale.proxy.security_monitor.blacklist.block_message = "stale".to_string();
         stale.proxy.image_scheduler.per_account_concurrency = 1;
         stale.proxy.proxy_pool.account_bindings.clear();
+        stale.supplier.api_key.clear();
 
         let saved = save_generic_app_config(stale).expect("save_generic_app_config");
         let reloaded = load_app_config().expect("reload config");
@@ -718,6 +721,7 @@ mod tests {
                 .map(String::as_str),
             Some("proxy-a")
         );
+        assert_eq!(reloaded.supplier.api_key, "yfp_authoritative_test_token");
     }
 
     #[test]

@@ -1,5 +1,25 @@
 import i18n from '../i18n';
-import { Account, ActiveClientsStatus, DeviceProfile, DeviceProfileVersion, QuotaData, ImportAccountEntry, BatchImportResult, ModelPriorities, ModelAccessRule } from '../types/account';
+import {
+    Account,
+    ActiveClientsStatus,
+    DeviceProfile,
+    DeviceProfileVersion,
+    QuotaData,
+    ImportAccountEntry,
+    BatchImportResult,
+    ModelPriorities,
+    ModelAccessRule,
+    SupplierConfigPatch,
+    BatchUploadSupplierRequest,
+    CheckSupplierRequest,
+    QuerySupplierUsageRequest,
+    SupplierUploadResult,
+    SupplierCheckResult,
+    SupplierSingleUsageResult,
+    CheckAntigravityAccessRequest,
+    AntigravityAccessCheckResult,
+} from '../types/account';
+import type { SupplierConfig } from '../types/config';
 export type { ImportAccountEntry, BatchImportResult };
 import { request as invoke } from '../utils/request';
 import { normalizeModelPrioritiesPayload } from '../utils/modelPriority';
@@ -333,4 +353,30 @@ export async function autoFetchAccountProjectId(accountId: string): Promise<stri
 // 解除 403 模型冻结
 export async function removeAccountForbiddenModel(accountId: string, model?: string): Promise<boolean> {
     return await invoke('remove_account_forbidden_model', { accountId, model: model || null });
+}
+
+// 台子（Supplier 供号平台）批量上号与上号情况检测
+export async function getSupplierConfig(): Promise<SupplierConfig> {
+    return await invoke<SupplierConfig>('get_supplier_config');
+}
+
+export async function saveSupplierConfig(patch: SupplierConfigPatch): Promise<SupplierConfig> {
+    return await invoke<SupplierConfig>('save_supplier_config', { request: patch });
+}
+
+export async function batchUploadSupplierAccounts(payload: BatchUploadSupplierRequest = {}): Promise<SupplierUploadResult> {
+    return await invoke<SupplierUploadResult>('batch_upload_supplier_accounts', { request: payload });
+}
+
+export async function checkSupplierAccounts(payload: CheckSupplierRequest = {}): Promise<SupplierCheckResult> {
+    return await invoke<SupplierCheckResult>('check_supplier_accounts', { request: payload });
+}
+
+export async function querySupplierAccountUsage(payload: QuerySupplierUsageRequest): Promise<SupplierSingleUsageResult> {
+    return await invoke<SupplierSingleUsageResult>('query_supplier_account_usage', { request: payload });
+}
+
+// 反重力（Antigravity）登录与使用权限检测
+export async function checkAntigravityAccess(payload: CheckAntigravityAccessRequest = {}): Promise<AntigravityAccessCheckResult> {
+    return await invoke<AntigravityAccessCheckResult>('check_antigravity_access', { request: payload });
 }

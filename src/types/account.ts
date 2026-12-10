@@ -54,8 +54,52 @@ export interface Account {
     banned_reason?: string;
     banned_at?: number;
     ban_appeal_url?: string;
+    supplier_info?: SupplierAccountInfo;
+    antigravity_access?: AntigravityAccessInfo;
     created_at: number;
     last_used: number;
+}
+
+export type AntigravityAccessStatus =
+    | 'eligible'
+    | 'needs_onboarding'
+    | 'validation_required'
+    | 'tos_banned'
+    | 'age_restricted'
+    | 'region_restricted'
+    | 'workspace_restricted'
+    | 'ineligible'
+    | 'token_invalid'
+    | 'unknown'
+    | string;
+
+export interface AntigravityAccessInfo {
+    eligible: boolean;
+    status: AntigravityAccessStatus;
+    reason_code?: string;
+    reason_message?: string;
+    tier_id?: string;
+    project_id?: string;
+    validation_url?: string;
+    appeal_url?: string;
+    data_plane_verified: boolean;
+    checked_at: number;
+}
+
+export interface SupplierAccountInfo {
+    uploaded: boolean;
+    supplier_account_id?: string;
+    status?: string;
+    tier_id?: string;
+    project_id?: string;
+    schedulable?: boolean;
+    disabled?: boolean;
+    requests_24h?: number;
+    errors_24h?: number;
+    rate_limited_24h?: number;
+    uploaded_at?: number;
+    checked_at?: number;
+    last_error?: string;
 }
 
 export interface ActiveClientsStatus {
@@ -314,4 +358,143 @@ export interface BatchImportResult {
     success: number;
     failed: number;
     errors: string[];
+}
+
+export interface SupplierConfigPatch {
+    base_url?: string;
+    api_key?: string;
+    on_conflict?: 'update' | 'skip' | string;
+}
+
+export interface BatchUploadSupplierRequest {
+    account_ids?: string[];
+    only_unuploaded?: boolean;
+    skip_abnormal?: boolean;
+    skip_ineligible?: boolean;
+    check_access_before_upload?: boolean;
+    sync_before_upload?: boolean;
+    on_conflict?: 'update' | 'skip' | string;
+    base_url?: string;
+    api_key?: string;
+}
+
+export interface CheckSupplierRequest {
+    account_ids?: string[];
+    verify_usage?: boolean;
+    base_url?: string;
+    api_key?: string;
+}
+
+export interface QuerySupplierUsageRequest {
+    account_id: string;
+    range?: string;
+    base_url?: string;
+    api_key?: string;
+}
+
+export interface SupplierProgressEvent {
+    phase: 'uploading' | 'checking' | string;
+    current: number;
+    total: number;
+    created: number;
+    updated: number;
+    skipped: number;
+    failed: number;
+    current_email?: string;
+}
+
+export interface SupplierUploadItemResult {
+    local_account_id: string;
+    email: string;
+    result: 'created' | 'updated' | 'skipped' | 'failed' | 'already_uploaded' | string;
+    supplier_account_id?: string;
+    status?: string;
+    tier_id?: string;
+    project_id?: string;
+    warnings?: string[];
+    error?: string;
+}
+
+export interface SupplierUploadResult {
+    total_candidates: number;
+    already_uploaded_skipped: number;
+    total_uploaded_attempt: number;
+    created: number;
+    updated: number;
+    skipped: number;
+    failed: number;
+    items: SupplierUploadItemResult[];
+}
+
+export interface SupplierCheckItemResult {
+    local_account_id: string;
+    email: string;
+    uploaded: boolean;
+    supplier_account_id?: string;
+    status?: string;
+    tier_id?: string;
+    project_id?: string;
+    schedulable?: boolean;
+    disabled?: boolean;
+    requests_24h?: number;
+    errors_24h?: number;
+    rate_limited_24h?: number;
+    last_used_at?: string;
+    matched_by?: string;
+    error?: string;
+}
+
+export interface SupplierCheckResult {
+    total_checked: number;
+    uploaded_count: number;
+    unuploaded_count: number;
+    active_count: number;
+    abnormal_count: number;
+    remote_total: number;
+    items: SupplierCheckItemResult[];
+}
+
+export interface SupplierSingleUsageResult {
+    local_account_id: string;
+    supplier_account_id: string;
+    email: string;
+    range: string;
+    uploaded: boolean;
+    requests_24h?: number;
+    errors_24h?: number;
+    rate_limited_24h?: number;
+    raw: Record<string, any>;
+}
+
+export interface CheckAntigravityAccessRequest {
+    account_ids?: string[];
+    deep_probe?: boolean;
+    auto_onboard?: boolean;
+}
+
+export interface AntigravityAccessProgressEvent {
+    current: number;
+    total: number;
+    eligible_count: number;
+    ineligible_count: number;
+    unknown_count: number;
+    current_email?: string;
+}
+
+export interface AntigravityAccessItemResult {
+    account_id: string;
+    email: string;
+    access: AntigravityAccessInfo;
+}
+
+export interface AntigravityAccessCheckResult {
+    total_checked: number;
+    eligible_count: number;
+    ineligible_count: number;
+    tos_banned_count: number;
+    validation_required_count: number;
+    restricted_count: number;
+    token_invalid_count: number;
+    unknown_count: number;
+    items: AntigravityAccessItemResult[];
 }
